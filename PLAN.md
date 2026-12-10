@@ -38,8 +38,8 @@ We looked at [open-contest](https://github.com/bjucps/open-contest) for features
 
 ### Two kinds of login
 
-- **Site accounts** sign in with Google or GitHub. One per person, permanent. Used by site admins, practice users, open contest participants, and any staff who'd rather use their own account.
-- **Contest logins** are a generated username and password that belong to one contest and carry one role: contest admin, judge, runner or team. They can't see or do anything outside that contest, and they stop working when an admin closes the contest. The rows stay, so results and audit history are kept.
+- **Site accounts** sign in with Google, GitHub, or a username and password. One per person, permanent. Used by site admins, practice users, open contest participants, and any staff who'd rather use their own account.
+- **Contest logins** are a username and generated password that belong to one contest and carry one role: contest admin, judge, runner or team. They can't see or do anything outside that contest, and they stop working when an admin closes the contest. The rows stay, so results and audit history are kept.
 
 Contest roles (contest admin, judge, runner) can be held either way: a site account given a role on a contest (`contest_staff`), or a contest login created with that role. Both get exactly the same permissions.
 
@@ -53,7 +53,13 @@ Contest roles (contest admin, judge, runner) can be held either way: a site acco
 
 So a site admin can hand a private contest to someone, for example a teacher running a school contest, without them needing a Google or GitHub account. That contest admin then creates their own judges, runners and teams.
 
-**Usernames** are unique across the site and start with the contest's short code, for example `spring26-c04` or `spring26-judge2`. Passwords are generated, never chosen. An admin can reset any contest login's password, which signs it out everywhere.
+**Contest login usernames** only need to be unique within their contest, so two private contests can both have a `team1`. People sign in from the contest's own page (`swiftjudge.com/c/<contest>/login`), which the login sheet prints, so the server always knows which contest a username belongs to. Admins can type any username, or generate them for many logins at once:
+
+- **From a pattern** with placeholders filled from the team data, for example `{school}-{n}`, `{alias}` or `team{n}`. Names are lowercased, accents are removed and spaces become dashes.
+- **From a CSV column,** when importing teams.
+- A preview shows every username before anything is created, and flags clashes so the admin can fix them.
+
+**Passwords** for contest logins are always generated: three short, common words joined by dashes, for example `maple-river-stone`. They're easy to read off a card and type, with no lookalike characters to mistake. The word list leaves out offensive and confusable words. An admin can reset any contest login's password, which signs it out everywhere.
 
 One team login works on several devices at once, for teams whose members are in different places. Staff logins can too.
 
@@ -65,13 +71,17 @@ One team login works on several devices at once, for teams whose members are in 
 
 ### Sessions and security
 
-- Google and GitHub sign-in use OAuth with PKCE. An account can link both.
+- Google and GitHub sign-in use OAuth with PKCE. An account can link both, and add a password.
+- **Site account passwords:** sign up with email, username and password, then confirm the email through a link. Forgotten passwords are reset through an emailed link. Email is sent with Cloudflare Email Sending. Passwords need at least 10 characters and are checked against a list of common passwords.
 - Sessions are random tokens in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie. The `sessions` table stores only a hash of each token. Sessions can be revoked. Site account sessions last 30 days. Contest login sessions end when the contest is closed or the password is reset.
-- Contest login passwords are hashed (PBKDF2 through WebCrypto, which Workers support). Site accounts have no passwords. Generated passwords are three random words plus a number, long enough to resist guessing and short enough to fit on a login sheet.
+- All passwords are hashed (PBKDF2 through WebCrypto, which Workers support).
 - Every permission check runs on the server against the session. Nothing the browser sends decides a role.
 - Forms use SvelteKit's built-in CSRF origin check. JSON endpoints check the origin too.
-- Contest logins are rate-limited per IP and per username.
-- Every action by staff is recorded with who did it, whether they used a site account or a contest login.
+- Password sign-ins are rate-limited per IP and per username. That's what keeps three-word passwords safe enough for a contest.
+
+### Activity log
+
+One table records what staff and admins do: who did it (site account or contest login), which contest, what action, what it affected, and when. For example: settings changed, clock paused, logins created or reset, clarification answered, rejudge started, problem edited, verdict overridden. Contest admins see their contest's log, and site admins see everything, filtered by contest, person or action. Team actions aren't logged here, except sign-ins. Verdict changes also go in the audit log (section 4.7), which stays the record for judging.
 
 ## 3. Architecture
 
@@ -224,8 +234,17 @@ Settings are stored as JSON on contests and problems and checked with one schema
   - **Standard:** read input, write output, compare.
   - **Interactive:** an interactor talks to the solution through stdin and stdout (section 7).
   - **Test box:** the statement is hidden, and teams query a hidden program (section 7).
-- **Problems belong to the site, not to a contest.** One problem can be in many contests.
-- **Who can edit:** site admins, plus contest admins and judges of any contest that uses the problem. Contest admins can also create new problems for their contest. Only site admins publish problems to the practice archive.
+- **Problems belong to the site, not to a contest.** One problem can be in many contests. Each problem has one of three levels of visibility:
+
+| Level | Who can see and use it |
+|---|---|
+| Contest only | Staff of the contests it's already in. Nobody else can find it or add it to a contest. |
+| Shared | Also listed in the problem library, so staff of any contest can add it to theirs. Never shown to the public. |
+| Archive | Also public in the practice archive (section 6.2). |
+
+- **New problems start as contest only.** A contest admin who creates a problem for a private contest gets one that stays inside it.
+- **Unlocking:** that contest's admins can move a problem to shared. Only site admins can publish to the archive, or move a problem back down.
+- **Who can edit:** site admins, plus contest admins and judges of any contest that uses the problem.
 - **Versions.** Editing a problem creates a new version. Each contest pins one version, so an edit made for one contest never changes another. The editor lists every contest using the problem and which version each one pins, and asks whether to move this contest to the new version. Rejudges show which version they use.
 - **Problem package import.** Import the Kattis/ICPC problem package format (zip) with statements, samples, hidden tests, limits and checkers. Export the same format.
 - **Contest problems** get a letter, a balloon colour and the divisions that include them.
@@ -346,7 +365,7 @@ Points per problem and the sample tie-breaker are optional settings. Partial sco
 ## 12. Printing
 
 - **Problemset PDF.** When the problems are ready, an admin clicks "Lock problemset". Browser Rendering prints a dedicated print page to PDF: cover page, one problem per page starting on a new page, problem letters, limits, sample tables and rendered math. The PDF is saved to R2 with the problem versions it used. Each division with its own problem set gets its own PDF. Editing a problem after locking shows a warning that the PDF is out of date.
-- **Login sheets.** A PDF with one card per login: role, username, password, and for teams the alias and real team name, with cut lines between cards. Team cards and staff cards print as separate PDFs, so staff passwords never end up in a pile of team cards.
+- **Login sheets.** A PDF with one card per login: the contest's sign-in address, role, username, password, and for teams the alias and real team name, with cut lines between cards. Team cards and staff cards print as separate PDFs, so staff passwords never end up in a pile of team cards.
 - **Print styles** are always light, whatever mode the screen is in.
 
 ## 13. Rate limits
@@ -373,9 +392,11 @@ IDs are random (ULIDs). Times are UTC milliseconds.
 
 | Table | Key columns |
 |---|---|
-| `accounts` | id, display_name, email, is_admin (site accounts only) |
+| `accounts` | id, username, display_name, email, email_verified_at, password_hash (optional), is_admin |
 | `account_identities` | account_id, provider (google or github), provider_user_id |
-| `contest_logins` | id, contest_id, role (contest admin, judge, runner or team), username, password_hash, created_by, disabled_at |
+| `contest_logins` | id, contest_id, role (contest admin, judge, runner or team), username (unique per contest), password_hash, created_by, disabled_at |
+| `email_tokens` | token_hash, account_id, purpose (confirm or reset), expires_at |
+| `activity` | id, contest_id, actor (account or contest login), action, target, details (JSON), at |
 | `sessions` | token_hash, account_id or contest_login_id, expires_at |
 | `contests` | id, slug, name, visibility (open or private), starts_at (null if permanent), duration_ms, freeze_at_ms, settings (JSON), audience_token, state |
 | `contest_pauses` | contest_id, paused_at, resumed_at |
@@ -383,7 +404,7 @@ IDs are random (ULIDs). Times are UTC milliseconds.
 | `divisions` | id, contest_id, name, alias_prefix, audience_token |
 | `teams` | id, contest_id, division_id, account_id or contest_login_id, name, affiliation, alias, seat, extension_ms |
 | `languages` | id, name, version, compile_cmd, run_cmd, time_factor, memory_factor, enabled |
-| `problems` | id, slug, current_version, difficulty, archive_version (null if not published), archived_at |
+| `problems` | id, slug, visibility (contest only, shared or archive), created_by, current_version, difficulty, archive_version, archived_at |
 | `problem_versions` | problem_id, version, title, statement_md, kind, settings (JSON), checker_key, interactor_key |
 | `problem_search` | FTS5 table over archived problems' titles and statement text |
 | `tags` | id, slug, name |
@@ -452,7 +473,7 @@ What it got wrong, and what we do instead:
 ## 18. Build order
 
 1. **Spike: judging in Containers.** Done on 2026-12-10, see `spike/RESULTS.md`. isolate works, every limit holds, and CPU timing is steady enough.
-2. **Skeleton.** SvelteKit app, D1 schema and migrations, Google and GitHub sign-in, contest logins, sessions, roles, the design tokens with light and dark mode, and the layout.
+2. **Skeleton.** SvelteKit app, D1 schema and migrations, Google, GitHub and password sign-in with email confirmation, contest logins with username patterns, sessions, roles, the activity log, the design tokens with light and dark mode, and the layout.
 3. **Problems and languages.** Problem editor, versions, tests in R2, statement rendering with math, package import and export, language profiles.
 4. **Judging.** Contest DO queue, `JudgeSlot` pool, judge agent, comparison, verdicts, auto or hold, audit log, judge queue with claims, diff view.
 5. **Live contest.** Scoring, both boards, freeze, divisions, masking, audience link, projector mode, clock controls.
