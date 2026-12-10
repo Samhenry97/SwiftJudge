@@ -1,0 +1,27 @@
+// Throwaway Worker for the containers spike (PLAN.md section 18, step 1).
+// Deployed to workers.dev only. Delete it with `node run.mjs teardown` when the spike is done.
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "swiftjudge-spike",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-10",
+	"workers_dev": true,
+	"observability": { "enabled": true },
+	"vars": {
+		// Set to "false" (and deploy) to refuse every request without deleting anything.
+		"SPIKE_ENABLED": "true"
+	},
+	"containers": [
+		{
+			"class_name": "JudgeSlot",
+			"scheduling_policy": "durable_object",
+			"images": { "base": { "dockerfile": "./container/Dockerfile" } }
+		}
+	],
+	"durable_objects": {
+		"bindings": [{ "name": "SLOT", "class_name": "JudgeSlot" }]
+	},
+	"exports": {
+		"JudgeSlot": { "type": "durable-object", "storage": "sqlite" }
+	}
+}

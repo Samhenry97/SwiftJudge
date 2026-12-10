@@ -1,0 +1,4 @@
+.spike.env
+node_modules
+.wrangler
+worker-configuration.d.ts

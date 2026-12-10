@@ -1,0 +1,16 @@
+{
+	"times": [
+		{
+			"insideMs": 522,
+			"roundTripMs": 626
+		},
+		{
+			"insideMs": 3510,
+			"roundTripMs": 3606
+		},
+		{
+			"insideMs": 491,
+			"roundTripMs": 550
+		}
+	]
+}

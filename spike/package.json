@@ -1,0 +1,14 @@
+{
+	"name": "swiftjudge-spike",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"deploy": "wrangler deploy",
+		"spike": "node run.mjs",
+		"types": "wrangler types"
+	},
+	"devDependencies": {
+		"wrangler": "^4.173.0",
+		"typescript": "^5.9.0"
+	}
+}

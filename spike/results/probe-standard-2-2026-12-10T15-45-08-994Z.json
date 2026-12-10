@@ -1,0 +1,51 @@
+{
+	"coldStartMs": 6622,
+	"kernel": "Linux a33b5c086abcd00c01100d3f8f22a9b346df4b8b9b59c5afa7031c27b5a5828 6.18.66-cloudflare-microvm-2026.12.2 #1 SMP PREEMPT_DYNAMIC Mon Sep 27 00:00:00 UTC 2010 x86_64 GNU/Linux",
+	"nproc": 1,
+	"cpuModels": [
+		"AMD EPYC 9684X 96-Core Processor"
+	],
+	"memTotal": "6556144 kB",
+	"swap": "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n",
+	"disk": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/vdb         12G  176M   11G   2% /\n/dev/vdb         12G  176M   11G   2% /",
+	"process": {
+		"Uid": "0\t0\t0\t0",
+		"CapEff": "00000000abac35fb",
+		"NoNewPrivs": "0",
+		"Seccomp": "0"
+	},
+	"cgroup": {
+		"self": "0::/agent\n",
+		"controllers": "cpuset cpu io memory hugetlb pids misc\n",
+		"rootSubtree": "cpuset cpu memory pids\n",
+		"isolateSubtree": "cpuset cpu memory pids\n",
+		"agentCpuMax": "max 100000\n",
+		"rootCpuMax": "max 100000\n",
+		"cpusetEffective": "0\n",
+		"memoryMax": "max\n"
+	},
+	"namespaces": {
+		"user": {
+			"code": 0,
+			"out": ""
+		},
+		"netPidMount": {
+			"code": 0,
+			"out": ""
+		}
+	},
+	"outboundFromContainer": "failed: timed out",
+	"isolate": {
+		"commit": "ab9bd12",
+		"version": "The process isolator 2.7\n(c) 2012--2026 Martin Mares and Bernard Blackham\nBuilt on 2026-12-10 from Git commit ab9bd12",
+		"checkConfig": {
+			"code": 0,
+			"out": ""
+		},
+		"init": {
+			"code": 0,
+			"out": "/var/local/lib/isolate/9"
+		}
+	},
+	"setupLog": "cgroup mounts:\ncgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime,nsdelegate 0 0\nown cgroup: 0::/\navailable controllers: cpuset cpu io memory hugetlb pids misc\nroot subtree_control: cpuset cpu memory pids\nisolate subtree_control: cpuset cpu memory pids\nisolate --check-config exit code: 0\n"
+}

@@ -1,0 +1,198 @@
+{
+	"results": [
+		{
+			"test": "hello (C)",
+			"pass": true,
+			"run": {
+				"isolateExit": 0,
+				"isolateStderr": "OK (0.001 sec real, 0.000 sec wall)",
+				"meta": {
+					"time": "0.001",
+					"time-wall": "0.000",
+					"max-rss": "1556",
+					"csw-voluntary": "4",
+					"csw-forced": "3",
+					"cg-mem": "42904",
+					"exitcode": "0"
+				},
+				"stdout": "5\n",
+				"stdoutBytes": 2,
+				"stderr": ""
+			}
+		},
+		{
+			"test": "hello (Python)",
+			"pass": true,
+			"run": {
+				"isolateExit": 0,
+				"isolateStderr": "OK (0.013 sec real, 0.013 sec wall)",
+				"meta": {
+					"time": "0.013",
+					"time-wall": "0.013",
+					"max-rss": "8968",
+					"csw-voluntary": "4",
+					"csw-forced": "6",
+					"cg-mem": "3020",
+					"exitcode": "0"
+				},
+				"stdout": "5\n",
+				"stdoutBytes": 2,
+				"stderr": ""
+			}
+		},
+		{
+			"test": "memory: 1 GB under 256 MB",
+			"pass": true,
+			"run": {
+				"isolateExit": 1,
+				"isolateStderr": "Caught fatal signal 9",
+				"meta": {
+					"time": "0.411",
+					"time-wall": "0.415",
+					"max-rss": "262916",
+					"csw-voluntary": "4",
+					"csw-forced": "86",
+					"cg-mem": "262144",
+					"cg-oom-killed": "1",
+					"exitsig": "9",
+					"status": "SG",
+					"message": "Caught fatal signal 9"
+				},
+				"stdout": "64 MB\n128 MB\n192 MB\n",
+				"stdoutBytes": 20,
+				"stderr": ""
+			}
+		},
+		{
+			"test": "fork bomb under 16 processes",
+			"pass": true,
+			"run": {
+				"isolateExit": 1,
+				"isolateStderr": "Exited with error status 3",
+				"meta": {
+					"time": "0.005",
+					"time-wall": "0.004",
+					"max-rss": "1524",
+					"csw-voluntary": "18",
+					"csw-forced": "3",
+					"cg-mem": "6608",
+					"exitcode": "3",
+					"status": "RE",
+					"message": "Exited with error status 3"
+				},
+				"stdout": "fork failed after 15 children\n",
+				"stdoutBytes": 30,
+				"stderr": ""
+			}
+		},
+		{
+			"test": "file write under 10 MB",
+			"pass": true,
+			"run": {
+				"isolateExit": 1,
+				"isolateStderr": "Caught fatal signal 25",
+				"meta": {
+					"time": "0.011",
+					"time-wall": "0.011",
+					"max-rss": "2376",
+					"csw-voluntary": "4",
+					"csw-forced": "8",
+					"cg-mem": "16108",
+					"exitsig": "25",
+					"status": "SG",
+					"message": "Caught fatal signal 25"
+				},
+				"stdout": "",
+				"stdoutBytes": 0,
+				"stderr": ""
+			}
+		},
+		{
+			"test": "stdout under 10 MB",
+			"pass": true,
+			"run": {
+				"isolateExit": 1,
+				"isolateStderr": "Caught fatal signal 25",
+				"meta": {
+					"time": "0.011",
+					"time-wall": "0.011",
+					"max-rss": "2256",
+					"csw-voluntary": "4",
+					"csw-forced": "5",
+					"cg-mem": "11916",
+					"exitsig": "25",
+					"status": "SG",
+					"message": "Caught fatal signal 25"
+				},
+				"stdout": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+				"stdoutBytes": 10485760,
+				"stderr": ""
+			}
+		},
+		{
+			"test": "network",
+			"pass": true,
+			"run": {
+				"isolateExit": 0,
+				"isolateStderr": "OK (0.002 sec real, 0.001 sec wall)",
+				"meta": {
+					"time": "0.002",
+					"time-wall": "0.001",
+					"max-rss": "1804",
+					"csw-voluntary": "4",
+					"csw-forced": "7",
+					"cg-mem": "7620",
+					"exitcode": "0"
+				},
+				"stdout": "dns: Temporary failure in name resolution\nconnect: Network is unreachable\n",
+				"stdoutBytes": 74,
+				"stderr": ""
+			}
+		},
+		{
+			"test": "sleep 60s under 5s wall",
+			"pass": true,
+			"run": {
+				"isolateExit": 1,
+				"isolateStderr": "Time limit exceeded (wall clock)",
+				"meta": {
+					"status": "TO",
+					"message": "Time limit exceeded (wall clock)",
+					"killed": "1",
+					"time": "0.001",
+					"time-wall": "5.101",
+					"max-rss": "1552",
+					"csw-voluntary": "5",
+					"csw-forced": "5",
+					"cg-mem": "6116"
+				},
+				"stdout": "",
+				"stdoutBytes": 0,
+				"stderr": ""
+			}
+		},
+		{
+			"test": "infinite loop under 2s CPU",
+			"pass": true,
+			"run": {
+				"isolateExit": 1,
+				"isolateStderr": "Time limit exceeded",
+				"meta": {
+					"status": "TO",
+					"message": "Time limit exceeded",
+					"killed": "1",
+					"time": "2.091",
+					"time-wall": "2.101",
+					"max-rss": "936",
+					"csw-voluntary": "3",
+					"csw-forced": "1",
+					"cg-mem": "6156"
+				},
+				"stdout": "",
+				"stdoutBytes": 0,
+				"stderr": ""
+			}
+		}
+	],
+	"alive": true
+}

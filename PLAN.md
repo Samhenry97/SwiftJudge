@@ -1,0 +1,428 @@
+# SwiftJudge plan
+
+SwiftJudge runs programming contests at swiftjudge.com: in-person or online, up to a few hundred teams. Admins set up problems and contests, judges review verdicts, runners deliver balloons, and teams submit code. Anyone with the audience link can watch the scoreboard without signing in.
+
+There are two kinds of contest:
+
+- **Open contests** are listed publicly. Anyone with a site account can join. They can be permanent or have a start and end.
+- **Private contests** aren't listed anywhere. Admins create a login for each team, and only those logins can take part.
+
+We looked at [open-contest](https://github.com/bjucps/open-contest) for features and workflows. We don't copy its code or architecture. Section 17 lists what it got wrong so we don't repeat it.
+
+## 1. Stack and hosting
+
+| Part | Choice |
+|---|---|
+| App | SvelteKit (Svelte 5 runes) on Cloudflare Workers |
+| Records | D1 |
+| Files | R2: source code, test data, outputs, PDFs, exports |
+| Live state | One Durable Object per contest (`ContestRoom`) |
+| Judging | Cloudflare Containers, one per `JudgeSlot` Durable Object, with isolate inside |
+| PDFs | Cloudflare Browser Rendering |
+
+- **Same Cloudflare account** as samhenry.me, so there's one Workers Paid plan. It gets its own Worker, D1 database, R2 bucket and Durable Object namespaces.
+- **Cloudflare members have access to the whole account.** Contest staff never need Cloudflare access, because admin, judge and runner are roles inside SwiftJudge. Deploy tokens are scoped to the SwiftJudge Worker and bucket.
+- **Spending cap in code.** Containers under the `durable_object` scheduling policy don't support `max_instances`, so the Worker enforces a site-wide maximum number of running slots across all contests (a site setting, for example 24). Slots only exist under fixed names, every slot stops when idle, and an admin page lists running slots with a stop button.
+- **Dev uses local D1 and local R2.** Production is only touched by deploys and by migrations Sam approves.
+
+## 2. Roles
+
+| Role | Scope | Can |
+|---|---|---|
+| Admin | Whole site | Everything: problems, contests, accounts, settings, exports |
+| Contest admin | One contest | Run that contest: settings, teams, clock, problems in it |
+| Judge | One contest | Edit that contest's problems, review and override verdicts, rejudge, answer clarifications, see real names |
+| Runner | One contest | See and claim balloon deliveries |
+| Team | One contest | Submit, run samples, query test boxes, ask clarifications |
+| Audience | One contest, no sign-in | Watch the public board through an unguessable link |
+
+### Two kinds of login
+
+- **Site accounts** sign in with Google or GitHub. They're permanent and used for open contests and for staff. Site admins, contest admins, judges and runners are all site accounts.
+- **Team logins** belong to one private contest. Admins generate them (one per team, shared by its members) with a username and password, printed on login sheets. They can't sign in anywhere else, and they stop working when an admin closes the contest. The rows stay, so results are kept.
+
+One team login works on several devices at once, for teams whose members are in different places.
+
+### Joining contests
+
+- **Open contests:** a signed-in site account clicks "Join" and becomes a team of one. Teams of several people in open contests can come later.
+- **Private contests:** admins add teams one at a time or by CSV import, then print the login sheets. There's no self sign-up.
+
+### Sessions and security
+
+- Google and GitHub sign-in use OAuth with PKCE. An account can link both.
+- Sessions are random tokens in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie. The `sessions` table stores only a hash of each token. Sessions can be revoked. Site account sessions last 30 days. Team login sessions end when the contest is closed.
+- Team login passwords are hashed (PBKDF2 through WebCrypto, which Workers support). Site accounts have no passwords. Generated team passwords are three random words plus a number, long enough to resist guessing and short enough to fit on a login sheet.
+- Every permission check runs on the server against the session. Nothing the browser sends decides a role.
+- Forms use SvelteKit's built-in CSRF origin check. JSON endpoints check the origin too.
+- Team logins are rate-limited per IP and per username.
+
+## 3. Architecture
+
+```
+Browser ──HTTP──▶ Worker (SvelteKit) ──▶ D1 / R2
+   │                    │
+   └──WebSocket──▶ ContestRoom DO (one per contest)
+                        │  queue, board, claims, sockets
+                        ▼
+                  JudgeSlot DO "<contest>-judge-<n>"  ──▶ Container (judge agent + isolate)
+                  JudgeSlot DO "<contest>-box-<n>"    ──▶ Container (sample runs, test box)
+```
+
+- **D1 is the record.** The contest DO holds live state in memory and rebuilds it from D1 when it wakes. If a DO restarts mid-contest, nothing is lost.
+- **WebSockets** use the hibernation API, so hundreds of idle audience sockets cost almost nothing. Each socket is tagged with its role and team, and the DO sends each one only what that role may see.
+- **Judges pull work.** A free `JudgeSlot` asks the contest DO for the next job. When a submission arrives, the DO wakes idle slots, and each woken slot keeps pulling until the queue is empty. No polling loops.
+- **Leases:** every job handed out has a lease. If a slot dies mid-job, the lease runs out and the job goes back on the queue.
+- **Two lanes.** Official submissions always go first. Sample runs and test box queries use their own smaller pool, so a burst of sample runs never delays real verdicts.
+- **Pool size is a contest setting,** for example 8 judge slots and 2 box slots. An admin can change it mid-contest. Pools start at contest start, so nobody waits through cold starts, and stop when it ends.
+- **Permanent open contests** have no start, so their slots start on demand and stop after a few idle minutes. The first submission or sample run after a quiet spell waits for a cold start (0.5 to 3.5 s in the spike). The UI shows "Starting a judge..." during that wait.
+
+## 4. Judging
+
+### 4.1 Containers and the sandbox
+
+The spike (`spike/RESULTS.md`) showed this works: isolate gets writable cgroups in Cloudflare Containers and every limit below holds. Judge slots use the `standard-2` instance (1 full vCPU). The entrypoint sets up the cgroup tree itself, since there's no systemd.
+
+Each container runs a small judge agent, written in Go, listening on a local port. The `JudgeSlot` DO drives it over that port. The container has no internet (`enableInternet: false`), so the DO fetches test data from R2 and pushes it in. The agent caches test data by content hash, so each container downloads a problem's data once.
+
+Every compile and run happens inside isolate, with these limits:
+
+| Limit | How |
+|---|---|
+| Memory | cgroup v2 `memory.max`, set well below the container's own memory so the container never runs out |
+| CPU time and wall time | Both, per run. Wall time catches programs that sleep or block |
+| Processes | `pids.max`, which stops fork bombs |
+| File writes | Read-only root, small size-capped tmpfs as the working directory, `RLIMIT_FSIZE` |
+| Output | Capped at the agent. Going over gives Output Limit Exceeded |
+| Network | Empty network namespace inside the container, which has no internet anyway |
+| System calls | isolate's built-in seccomp filter, as a second layer |
+
+- Compiling uses its own, looser limits.
+- Every submission gets a fresh box. Nothing persists between runs.
+- Total judging time per submission is capped (for example 3 times the sum of the time limits), so one slow program can't hold a slot for minutes.
+- **Time limits use CPU time, never wall time.** CPU time varied about 3 to 4% between runs in the spike, with the slowest run up to 18% above the fastest. Wall limits are a backstop at 2 to 3 times the CPU limit. The problem editor suggests limits of at least 1.5 times the reference solution's time.
+- **Near-limit TLEs get one automatic rerun.** If a test times out within 10% of the limit, it's run again, and the faster time counts. Judges see how close every TLE was.
+
+### 4.2 Languages
+
+Each language has a baseline profile: compile command, run command, version, and multipliers for time and memory. Java and C# need more memory and processes than C.
+
+Starting set: C, C++, Java, Python 3, C#, Ruby, Visual Basic, Kotlin. Admins can add languages, disable them per contest, and see the exact version and compiler flags on a public page for teams.
+
+All toolchains go in one container image at first. If cold starts get slow because of image size, split into per-language images, since the `durable_object` scheduling policy lets the DO pick an image at start.
+
+### 4.3 Verdicts
+
+| Verdict | Meaning |
+|---|---|
+| Accepted | All tests pass |
+| Wrong Answer | Output doesn't match |
+| Presentation Error | Right answer, wrong formatting |
+| Time Limit Exceeded | Over the time limit |
+| Memory Limit Exceeded | Over the memory limit |
+| Output Limit Exceeded | Wrote too much output |
+| Runtime Error | Crashed or exited with a non-zero code |
+| Compile Error | Didn't compile. Teams see the compiler output |
+| Judging Error | Something went wrong on our side. Always held for a judge |
+
+- **Every test runs** on every submission, so judges see the full picture.
+- **The overall verdict is the first failing test in test order.** No setting for this.
+- **Time limit mode** is per test or total across tests. It's a contest setting that problems can override (section 5).
+
+### 4.4 Comparing output
+
+For problems without a custom checker:
+
+1. Exact match: Accepted.
+2. Match after normalising line endings, trailing spaces and trailing blank lines: Accepted. This is the default, but problems can turn it off and treat these as Presentation Error.
+3. Match after collapsing all whitespace: Presentation Error.
+4. The expected tokens appear in order, with extra fixed text around them (a leftover `Enter n:` prompt or a debug line): Presentation Error, held for a judge.
+5. Anything else: Wrong Answer.
+
+- Comparison is on bytes after UTF-8 decoding. Non-ASCII text is never replaced or dropped.
+- Float tolerance (absolute and relative) is a problem setting.
+- Problems can upload a custom checker instead. Checkers run in the sandbox too.
+
+### 4.5 Auto or hold
+
+Each verdict is either published automatically or held for a judge. This is a contest setting with per-problem overrides. Default:
+
+| Verdict | Default |
+|---|---|
+| Accepted, Compile Error, TLE, MLE, OLE, Runtime Error | Auto |
+| Wrong Answer | Auto |
+| Presentation Error | Hold |
+| Judging Error | Always hold |
+
+A held submission shows "Pending" to the team, and on the board, until a judge confirms or changes it. Held submissions don't count toward penalties until a judge decides.
+
+### 4.6 Judge workflow
+
+- **Queue:** judges see held submissions, oldest first, with live claim status.
+- **Claiming:** the contest DO handles one request at a time, so two judges can never claim the same submission. A claim expires after 10 minutes of inactivity. A judge can take over another judge's claim after confirming. The queue shows who is reviewing what.
+- **Diff view:** side by side with whitespace shown, jumping to the first difference with context around it. Large outputs load in pieces from R2. Interactive problems show the transcript instead.
+- **Per-test detail:** verdict, time, memory, stderr, exit code and signal for every test.
+- **Override:** pick a new verdict and optionally add a note for the team.
+- **Rejudge:** one submission, a problem, or a whole contest. Rejudging a problem shows a preview first: which verdicts would change and how the board would move. An admin applies or discards it. Rejudges run in the judge lane at lower priority than new submissions.
+- **Download:** source plus each test's input, expected output, actual output and stderr, as a zip.
+
+### 4.7 Audit log
+
+Only official submissions are logged. Every verdict change gets a row: submission, old verdict, new verdict, who changed it (system, judge or rejudge), when and why. Sample runs are never stored.
+
+## 5. Settings cascade
+
+Each problem uses its own setting if set, otherwise the contest's, otherwise the system default. The editor shows whether each value is inherited or overridden.
+
+| Setting | Levels |
+|---|---|
+| Time limit and time limit mode (per test or total) | Contest, problem |
+| Memory limit, output limit | Contest, problem |
+| Auto or hold per verdict | Contest, problem |
+| Whitespace and float comparison | Contest, problem |
+| Sample tie-breaker (count problems where samples passed) | Contest, problem |
+| Penalty minutes per rejected attempt | Contest |
+| Which verdicts count as attempts | Contest |
+| Points per problem | Contest, problem |
+| Test box query cap and query penalty | Contest, problem |
+| Rate limits | Contest |
+
+Settings are stored as JSON on contests and problems and checked with one schema in code. Code always reads settings through one `resolveSettings(system, contest, problem)` function.
+
+## 6. Problems
+
+- **Statements** are Markdown with KaTeX math, plus images in R2.
+- **Tests** are ordered. Each test is a sample or hidden, and samples are shown on the problem page. Files live in R2, named by content hash.
+- **Kinds:**
+  - **Standard:** read input, write output, compare.
+  - **Interactive:** an interactor talks to the solution through stdin and stdout (section 7).
+  - **Test box:** the statement is hidden, and teams query a hidden program (section 7).
+- **Problems belong to the site, not to a contest.** One problem can be in many contests.
+- **Who can edit:** site admins, plus contest admins and judges of any contest that uses the problem.
+- **Versions.** Editing a problem creates a new version. Each contest pins one version, so an edit made for one contest never changes another. The editor lists every contest using the problem and which version each one pins, and asks whether to move this contest to the new version. Rejudges show which version they use.
+- **Problem package import.** Import the Kattis/ICPC problem package format (zip) with statements, samples, hidden tests, limits and checkers. Export the same format.
+- **Contest problems** get a letter, a balloon colour and the divisions that include them.
+
+## 7. Interactive problems
+
+### 7.1 Interactor
+
+- The interactor and the solution run in two separate isolate boxes, joined by pipes both ways.
+- The interactor's exit code gives the verdict. It can also write a judge-only message.
+- Wall-time limit on the pair, plus an idle limit, so a solution that forgets to flush gets a clear "Idle limit: did you flush?" message instead of a vague TLE.
+- A capped transcript of the exchange is saved for judges.
+
+### 7.2 Test box
+
+- The statement says what the program takes, not what it does. Teams send input and get the hidden program's output.
+- Queries run in the box lane, in the same sandbox as everything else.
+- Every query and answer is logged, so judges can see how a team worked it out. This log is separate from the audit log.
+- Per-contest and per-problem settings: query cap, rate limit, and whether queries add penalty time.
+- Teams solve it with a normal submission, judged against hidden tests.
+
+## 8. Team experience
+
+- **Problem page:** statement, samples, limits, language versions, and a code editor with an upload option.
+- **Sample runs:** one input box with buttons above it, one per sample, plus a "Run all samples" button.
+  - A sample button fills the box. Teams can run it as is or edit it first.
+  - If the input still matches a sample, the result shows the expected output with a diff.
+  - Edited input is custom input. Only their output shows.
+  - Every run shows stdout, stderr, time and memory.
+  - Nothing about sample runs is stored beyond rate limit counts.
+- **Submissions:** live verdict updates over the WebSocket, per-test results for samples only, compiler output on Compile Error, and judge notes on overrides.
+- **Clarifications:** ask about a problem or the contest in general. Answers go to the asking team or to everyone. Answers sent to everyone never show who asked. Judges have canned answers ("Read the problem statement.", "No comment.").
+- **Announcements** from judges show as a banner and stay in a list.
+- **Countdown:** before the start, teams see a countdown and no problems.
+- **After the end:** teams can keep submitting and get verdicts, but nothing changes the board. A banner says the contest is over and that new submissions don't count, and those submissions are marked "after contest" everywhere they appear.
+- **Contest list:** signed-in site accounts see open contests (running, upcoming, permanent, finished) and any contests they're staff on. Private contests never appear in public lists.
+
+## 9. Scoreboard
+
+### 9.1 Scoring
+
+Scoring is a pure function: (submissions, contest settings) → standings. The DO reruns it after every verdict, override, rejudge or unfreeze, so all of those behave the same way.
+
+ICPC defaults:
+
+- Rank by problems solved, then penalty time, then the time of the last solve.
+- Penalty is the solve time in minutes plus 20 minutes per rejected attempt before the solve.
+- Compile errors don't count as attempts.
+- Tied teams share a rank, and the next rank skips (1, 1, 3).
+- First solve of each problem is highlighted.
+
+Points per problem and the sample tie-breaker are optional settings. Partial scoring by subtask can come later without changing the design.
+
+**Permanent open contests** have no start, so solve time means nothing. They rank by problems solved, then rejected attempts, then who reached that count first.
+
+### 9.2 Freeze and reveal
+
+- The DO keeps two boards: the judge board and the public board.
+- After the freeze time, new submissions show as pending on the public board. Teams still see their own verdicts.
+- The frozen board gets a cool frosted tint and a "Frozen at 4:00" banner.
+- At the end an admin unfreezes at once or runs the reveal: teams are unfrozen from the bottom of the board up, one pending submission at a time, on the projector.
+
+### 9.3 Divisions
+
+- Each team belongs to a division, for example High School or College.
+- Each division picks which contest problems it gets and has its own board, audience link and problemset PDF.
+- Divisions share the contest clock and freeze time.
+
+### 9.4 Name masking
+
+- A contest setting. When it's on, every team gets an alias like `C01`, kept for the whole contest. Prefixes can be set per division, for example `H01` and `C01`.
+- **Aliases are assigned in random order,** never by name or school, so `C01` gives nothing away.
+- **Real names** are shown to admins and judges only. Teams see their own name next to their alias. Runners see alias and seat.
+- **Masking happens on the server.** Data sent to teams and the audience never contains real names.
+- **Login usernames are random,** not based on the team's name.
+- **IDs never contain names.** Submission and team IDs are random.
+- **Unmasking** at the end is optional, either automatic or by an admin at the awards.
+- **Exports:** public standings use aliases, judge exports use real names.
+
+### 9.5 Audience view
+
+- An unguessable link per contest, and per division.
+- Shows the public board only, always frozen during the freeze, always masked if masking is on.
+- Projector mode: full screen, large type, auto-scrolls long boards. An admin can lock the projector to light or dark mode.
+
+## 10. Contest clock
+
+- Contest time is wall time since start, minus pauses.
+- **Admins can pause, resume, extend or shift the start** before or during the contest. Every client gets the change over the WebSocket.
+- **Per-team extensions** (for accessibility) push back that team's end time only. The board treats their late solves normally.
+- **The server is the only clock.** Clients show times corrected for the gap between their clock and the server's.
+
+## 11. Balloons
+
+- Each team's first solve of a problem creates a delivery: team (alias and seat), problem letter, balloon colour, and a flag if it's the first solve overall.
+- Runners claim deliveries the same way judges claim submissions, then mark them delivered.
+- Setting: whether balloons keep coming during the freeze.
+- Overturning an Accepted verdict flags the delivery so the runner can take the balloon back.
+
+## 12. Printing
+
+- **Problemset PDF.** When the problems are ready, an admin clicks "Lock problemset". Browser Rendering prints a dedicated print page to PDF: cover page, one problem per page starting on a new page, problem letters, limits, sample tables and rendered math. The PDF is saved to R2 with the problem versions it used. Each division with its own problem set gets its own PDF. Editing a problem after locking shows a warning that the PDF is out of date.
+- **Login sheets.** A PDF with one card per team: alias, real team name, username and password, cut lines between cards.
+- **Print styles** are always light, whatever mode the screen is in.
+
+## 13. Rate limits
+
+Per team, counted in the contest DO, with contest settings for each:
+
+- Official submissions (for example 1 per 30 seconds per problem)
+- Sample runs (for example 10 per minute)
+- Test box queries (rate plus the per-problem cap)
+- Clarifications
+- Source file size (for example 64 KB)
+
+The team sees how long to wait, not just "too many requests".
+
+## 14. Exports
+
+- Final standings as CSV and as a printable page, per division, masked or unmasked.
+- A full contest archive to R2: settings, problems, submissions, verdicts, audit log and clarifications.
+- Per-team results summary for coaches.
+
+## 15. Data model (D1)
+
+IDs are random (ULIDs). Times are UTC milliseconds.
+
+| Table | Key columns |
+|---|---|
+| `accounts` | id, display_name, email, is_admin (site accounts only) |
+| `account_identities` | account_id, provider (google or github), provider_user_id |
+| `team_logins` | id, contest_id, username, password_hash, disabled_at |
+| `sessions` | token_hash, account_id or team_login_id, expires_at |
+| `contests` | id, slug, name, visibility (open or private), starts_at (null if permanent), duration_ms, freeze_at_ms, settings (JSON), audience_token, state |
+| `contest_pauses` | contest_id, paused_at, resumed_at |
+| `contest_staff` | contest_id, account_id, role (contest admin, judge or runner) |
+| `divisions` | id, contest_id, name, alias_prefix, audience_token |
+| `teams` | id, contest_id, division_id, account_id or team_login_id, name, affiliation, alias, seat, extension_ms |
+| `languages` | id, name, version, compile_cmd, run_cmd, time_factor, memory_factor, enabled |
+| `problems` | id, slug, current_version |
+| `problem_versions` | problem_id, version, title, statement_md, kind, settings (JSON), checker_key, interactor_key |
+| `problem_tests` | problem_id, version, ord, is_sample, input_hash, answer_hash |
+| `contest_problems` | contest_id, problem_id, version, letter, color, divisions (JSON) |
+| `submissions` | id, contest_id, team_id, problem_id, version, language_id, source_key, contest_time_ms, after_contest, state, verdict, published, claimed_by, claim_expires_at, row_version |
+| `test_results` | submission_id, ord, verdict, time_ms, memory_kb, exit_code, output_key |
+| `verdict_changes` | submission_id, from_verdict, to_verdict, by (system, judge account or rejudge id), note, at |
+| `rejudges` | id, contest_id, scope, state, created_by, preview (JSON) |
+| `testbox_queries` | id, contest_id, team_id, problem_id, input_key, output_key, at |
+| `clarifications` | id, contest_id, team_id, problem_id, question, answer, public, answered_by |
+| `announcements` | id, contest_id, body, at |
+| `balloons` | id, contest_id, team_id, problem_id, first_solve, claimed_by, delivered_at, revoked |
+| `problemset_locks` | contest_id, division_id, pdf_key, versions (JSON), locked_at |
+
+- **Nothing is deleted automatically.** Contests, submissions, logs and files stay until an admin deletes them. Deleting a contest asks for confirmation and writes the archive export to R2 first.
+- Outputs are stored in R2 only for failing tests and only up to the display cap. Accepted runs keep times and memory only.
+- `row_version` guards judge edits: an override sent against an old version is rejected with "Changed by another judge, reload."
+
+## 16. Design
+
+The samhenry.me palette, made more professional.
+
+- **Palette:** dark teal base, leaf-green accent, cream text, with sky, sun, coral and berry for states.
+- **Shapes:** 1.5px ink outlines, 2px hard offset shadows, 8px corners.
+- **Type:** a grotesk for headings (Bricolage Grotesque or Space Grotesk), Inter or Geist for body text, JetBrains Mono for code, times and scores. Tabular numbers on the board.
+- **Light and dark mode.** System setting by default, a toggle in the header, saved in a cookie so the server renders the right mode without a flash. Components only use named colours (`--surface`, `--text`, `--verdict-accepted`), and each mode sets its own values. Light mode uses darker shades of the verdict colours so they stay readable as text on white.
+- **Verdict colours,** always shown with a short label so colourblind users can tell them apart:
+
+| Verdict | Colour |
+|---|---|
+| Accepted | leaf green |
+| Wrong Answer | coral |
+| Time Limit | sun yellow |
+| Runtime Error | berry |
+| Presentation Error | orange |
+| Compile Error | grey |
+| Pending | sky blue |
+
+- **Freeze:** frosted sky-blue tint and a banner. Pending cells pulse unless reduced motion is on.
+- **Logo:** a simple swift silhouette that also works as a small icon.
+
+## 17. Lessons from open-contest
+
+What it got wrong, and what we do instead:
+
+| open-contest | SwiftJudge |
+|---|---|
+| Admin check reads a cookie the browser sets | Roles checked on the server against the session |
+| Plain-text passwords, user ID as the login cookie | Hashed passwords, random revocable session tokens |
+| Any team can read any submission, IDs are guessable | Ownership checks on every read, random IDs |
+| Debug on, CSRF off, hardcoded secret key | Production config, CSRF checks, secrets in Wrangler |
+| Docker socket mounted in the web app | Web app has no access to the judges' machines |
+| No wall-time, process or disk limits | isolate limits on every run |
+| One memory cap for all languages, no MLE verdict | Per-language baselines, distinct MLE |
+| Non-ASCII output turned into `?` before comparing | UTF-8 comparison |
+| Judging blocks the web request | Queue in the DO, judges pull work |
+| JSON files and in-memory dicts | D1 and R2 |
+| Board recomputed from every submission on each page load | Board kept live in the DO |
+| Scoreboard turns off instead of freezing | Real freeze and reveal |
+| Compile errors deleted | Every verdict kept, audit log for overrides |
+| One "current" contest | Many contests at once |
+| Names masked by hand with usernames | Masking built in |
+
+## 18. Build order
+
+1. **Spike: judging in Containers.** Done on 2026-12-10, see `spike/RESULTS.md`. isolate works, every limit holds, and CPU timing is steady enough.
+2. **Skeleton.** SvelteKit app, D1 schema and migrations, Google and GitHub sign-in, team logins, sessions, roles, the design tokens with light and dark mode, and the layout.
+3. **Problems and languages.** Problem editor, versions, tests in R2, statement rendering with math, package import and export, language profiles.
+4. **Judging.** Contest DO queue, `JudgeSlot` pool, judge agent, comparison, verdicts, auto or hold, audit log, judge queue with claims, diff view.
+5. **Live contest.** Scoring, both boards, freeze, divisions, masking, audience link, projector mode, clock controls.
+6. **Team side.** Submit, live verdicts, sample runs and custom input, clarifications, announcements, rate limits.
+7. **Interactive and test box problems.**
+8. **Contest day extras.** Problemset and login sheet PDFs, balloons and runners, rejudge with preview, reveal, exports.
+9. **Hardening.** A load test simulating 300 teams submitting at the same time in the last ten minutes. A security review of every endpoint against section 2. A full practice contest with real people.
+
+## 19. Open questions
+
+- One image with every toolchain, or one per language? The spike image (GCC and Python) was 470 MB and started in 0.5 to 3.5 s. Java and .NET will add a lot, so measure cold starts again once they're in.
+- Similarity check for copied code after online contests. Left out for now.
+- Teams of several people in open contests. Solo only for now.
+- Hold off for now: a plan for venues whose internet drops mid-contest.
+
+## 20. Decided defaults
+
+- Team logins are shared by the team and work on several devices.
+- Code editor: CodeMirror 6.
+- Judge agent: Go.
+- Languages: open-contest's seven plus Kotlin.
