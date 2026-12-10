@@ -6,6 +6,8 @@
 	const base = $derived(`/c/${data.contest.slug}/admin`);
 	const tabs = $derived([
 		{ href: base, label: 'Overview' },
+		{ href: `${base}/problems`, label: 'Problems' },
+		{ href: `${base}/settings`, label: 'Settings' },
 		{ href: `${base}/logins`, label: 'Logins' },
 		{ href: `${base}/staff`, label: 'Staff' },
 		{ href: `${base}/activity`, label: 'Activity' }

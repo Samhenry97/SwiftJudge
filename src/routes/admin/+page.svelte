@@ -12,7 +12,12 @@
 <div class="wrap">
 	<div class="head row">
 		<h1>Admin</h1>
-		<a href="/admin/activity">Activity log</a>
+		<nav class="row links" aria-label="Admin pages">
+			<a href="/problems">Problems</a>
+			<a href="/admin/languages">Languages</a>
+			<a href="/admin/tags">Tags</a>
+			<a href="/admin/activity">Activity log</a>
+		</nav>
 	</div>
 
 	<section class="card create">
@@ -102,6 +107,9 @@
 </div>
 
 <style>
+	.links {
+		gap: 1rem;
+	}
 	.head {
 		justify-content: space-between;
 		align-items: baseline;

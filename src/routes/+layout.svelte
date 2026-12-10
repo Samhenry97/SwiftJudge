@@ -78,6 +78,7 @@
 <footer>
 	<div class="wrap foot">
 		<span>SwiftJudge</span>
+		<a href="/languages">Languages</a>
 		<a href="/privacy">Privacy</a>
 		<a href="/terms">Terms</a>
 	</div>

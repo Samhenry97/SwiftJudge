@@ -293,7 +293,13 @@ export const problems = sqliteTable(
 );
 
 /** A program a problem runs: a checker, an interactor or a test box's hidden program. */
-export type ProgramRef = { hash: string; languageId: string; fileName: string };
+export type ProgramRef = {
+	hash: string;
+	languageId: string;
+	fileName: string;
+	/** Other files compiled alongside it, like a checker's `validate.h`. */
+	extraFiles?: { name: string; hash: string }[];
+};
 export type ProblemPrograms = {
 	/** Kattis output validator interface: `checker input answer feedback_dir < output`, 42 accepts. */
 	checker?: ProgramRef;

@@ -11,13 +11,28 @@ export const ACTIONS = {
 	'contest.created': 'Created the contest',
 	'contest.closed': 'Closed the contest',
 	'contest.reopened': 'Reopened the contest',
+	'contest.settings_changed': 'Changed contest settings',
+	'contest.problem_added': 'Added a problem',
+	'contest.problem_removed': 'Removed a problem',
+	'contest.problem_changed': "Changed a problem's letter or colour",
+	'contest.problem_version': 'Moved a problem to another version',
+	'language.created': 'Added a language',
+	'language.changed': 'Changed a language',
 	'login.created': 'Created a login',
 	'login.password_reset': 'Reset a password',
 	'login.disabled': 'Turned off a login',
 	'login.enabled': 'Turned on a login',
 	'login.signed_in': 'Signed in',
+	'problem.created': 'Created a problem',
+	'problem.imported': 'Imported a problem package',
+	'problem.version_created': 'Started a new problem version',
+	'problem.visibility': 'Changed who can see a problem',
+	'problem.tags': "Changed a problem's tags",
 	'staff.added': 'Added staff',
-	'staff.removed': 'Removed staff'
+	'staff.removed': 'Removed staff',
+	'tag.created': 'Added a tag',
+	'tag.renamed': 'Renamed a tag',
+	'tag.deleted': 'Deleted a tag'
 } as const;
 
 export type Action = keyof typeof ACTIONS;

@@ -52,6 +52,8 @@ export interface ContestOnlySettings {
 	showTags: boolean;
 	/** Judge containers per lane (PLAN.md section 3). */
 	pools: { judge: number; box: number };
+	/** Language IDs turned off for this contest. Site-wide disabled languages are off everywhere. */
+	disabledLanguages: string[];
 }
 
 export type Settings = ProblemSettings & ContestOnlySettings;
@@ -91,7 +93,8 @@ export const SYSTEM_DEFAULTS: Settings = {
 		sourceKb: 64
 	},
 	showTags: false,
-	pools: { judge: 8, box: 2 }
+	pools: { judge: 8, box: 2 },
+	disabledLanguages: []
 };
 
 /** Hard bounds, so a typo can't ask for a 10-minute time limit or 100 judges. */
@@ -289,6 +292,17 @@ export function parseContestSettings(input: unknown): Parsed<ContestOverrides> {
 		if (int(p.box, 0, MAX_POOL.box)) o.box = p.box as number;
 		else if (p.box !== undefined) bad(`Use 0 to ${MAX_POOL.box} sample run judges.`);
 		out.pools = o;
+	}
+	if (input.disabledLanguages !== undefined) {
+		if (Array.isArray(input.disabledLanguages)) {
+			out.disabledLanguages = [
+				...new Set(
+					input.disabledLanguages.filter(
+						(id): id is string => typeof id === 'string' && /^[a-z0-9_+-]{1,32}$/.test(id)
+					)
+				)
+			];
+		} else bad('Disabled languages must be a list.');
 	}
 	return { value: out, errors };
 }
