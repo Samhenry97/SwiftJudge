@@ -1,0 +1,5 @@
+#!/bin/sh
+# Compiles Visual Basic with Roslyn directly. Run the result with `dotnet main.dll`.
+dotnet /usr/local/lib/sj/roslyn/vbc.dll -nologo -noconfig -nostdlib -optimize+ -target:exe \
+	-out:main.dll @/usr/local/lib/sj/vbc.rsp "$@" || exit 1
+cp /usr/local/lib/sj/main.runtimeconfig.json main.runtimeconfig.json

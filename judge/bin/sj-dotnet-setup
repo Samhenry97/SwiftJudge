@@ -1,0 +1,31 @@
+#!/bin/sh
+# Runs once at image build. Finds the .NET SDK's Roslyn compilers and reference assemblies, and
+# writes the response files and runtime config that sj-csc and sj-vbc use.
+set -e
+D=/usr/local/dotnet
+OUT=/usr/local/lib/sj
+mkdir -p "$OUT"
+SDK=$(ls -d "$D"/sdk/*/ | sort -V | tail -1)
+REF=$(ls -d "$D"/packs/Microsoft.NETCore.App.Ref/*/ref/net*/ | sort -V | tail -1)
+REF=${REF%/}
+RUNTIME=$(ls "$D/shared/Microsoft.NETCore.App" | sort -V | tail -1)
+TFM=$(basename "$REF")
+ln -sfn "${SDK}Roslyn/bincore" "$OUT/roslyn"
+: > "$OUT/csc.rsp"
+: > "$OUT/vbc.rsp"
+for f in "$REF"/*.dll; do
+	echo "-r:$f" >> "$OUT/csc.rsp"
+	case "$(basename "$f")" in
+		Microsoft.VisualBasic.Core.dll) ;;
+		*) echo "-r:$f" >> "$OUT/vbc.rsp" ;;
+	esac
+done
+echo "-vbruntime:$REF/Microsoft.VisualBasic.Core.dll" >> "$OUT/vbc.rsp"
+echo "-sdkpath:$REF" >> "$OUT/vbc.rsp"
+# .NET has no My.Computer or My.User, so turn the My namespace off like the SDK does.
+echo "-define:_MYTYPE=\\\"Empty\\\"" >> "$OUT/vbc.rsp"
+# The imports a new VB project gets, so `Console` works without `Imports System`.
+echo "-imports:Microsoft.VisualBasic,System,System.Collections,System.Collections.Generic,System.Diagnostics,System.Linq,System.Threading.Tasks" >> "$OUT/vbc.rsp"
+cat > "$OUT/main.runtimeconfig.json" <<JSON
+{"runtimeOptions":{"tfm":"$TFM","framework":{"name":"Microsoft.NETCore.App","version":"$RUNTIME"},"configProperties":{"System.GC.Server":false,"System.GC.Concurrent":false,"System.Globalization.Invariant":true}}}
+JSON
