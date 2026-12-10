@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import ImportPackages from './ImportPackages.svelte';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
-	let busy = $state(false);
 
 	const VISIBILITY = { contest: 'Contest only', shared: 'Shared', archive: 'Archive' };
 	const KIND = { standard: 'Standard', interactive: 'Interactive', testbox: 'Test box' };
@@ -37,27 +37,8 @@
 				</form>
 			</section>
 			<section class="card">
-				<h2>Import a package</h2>
-				<p class="dim">A Kattis or ICPC problem package as a zip, up to 40 MB.</p>
-				{#if form?.importError}<p class="error" role="alert">{form.importError}</p>{/if}
-				<form
-					method="POST"
-					action="?/import"
-					enctype="multipart/form-data"
-					use:enhance={() => {
-						busy = true;
-						return async ({ update }) => {
-							await update();
-							busy = false;
-						};
-					}}
-				>
-					<label class="field">
-						<span>Package</span>
-						<input type="file" name="package" accept=".zip,application/zip" required />
-					</label>
-					<button class="btn primary" disabled={busy}>{busy ? 'Importing...' : 'Import'}</button>
-				</form>
+				<h2>Import packages</h2>
+				<ImportPackages serverError={form?.importError} />
 			</section>
 		</div>
 	{:else}
