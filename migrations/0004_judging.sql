@@ -119,4 +119,12 @@ CREATE TABLE `verdict_changes` (
 );
 --> statement-breakpoint
 CREATE INDEX `verdict_changes_submission` ON `verdict_changes` (`submission_id`,`at`);--> statement-breakpoint
-CREATE INDEX `verdict_changes_contest` ON `verdict_changes` (`contest_id`,`at`);
+CREATE INDEX `verdict_changes_contest` ON `verdict_changes` (`contest_id`,`at`);--> statement-breakpoint
+-- Commands and versions from the judge image (judge/Dockerfile, judge/bin/sj-versions).
+UPDATE `languages` SET `version` = 'GCC 14.2.0' WHERE `id` IN ('c', 'cpp');--> statement-breakpoint
+UPDATE `languages` SET `version` = 'OpenJDK 21.0.13', `run_cmd` = '["java","-Xss64m","-Xmx{memory_mb}m","-XX:+UseSerialGC","-XX:-UsePerfData","Main"]' WHERE `id` = 'java';--> statement-breakpoint
+UPDATE `languages` SET `version` = 'Python 3.13.5' WHERE `id` = 'python3';--> statement-breakpoint
+UPDATE `languages` SET `version` = '.NET 10.0.16', `compile_cmd` = '["sj-csc","main.cs"]', `run_cmd` = '["dotnet","main.dll"]' WHERE `id` = 'csharp';--> statement-breakpoint
+UPDATE `languages` SET `version` = 'Ruby 3.3.14' WHERE `id` = 'ruby';--> statement-breakpoint
+UPDATE `languages` SET `version` = '.NET 10.0.16', `compile_cmd` = '["sj-vbc","main.vb"]', `run_cmd` = '["dotnet","main.dll"]' WHERE `id` = 'vb';--> statement-breakpoint
+UPDATE `languages` SET `version` = 'Kotlin 2.5.0 on OpenJDK 21.0.13', `run_cmd` = '["java","-Xss64m","-Xmx{memory_mb}m","-XX:+UseSerialGC","-XX:-UsePerfData","-jar","main.jar"]' WHERE `id` = 'kotlin';
