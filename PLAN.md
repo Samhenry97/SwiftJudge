@@ -81,7 +81,16 @@ Browser ──HTTP──▶ Worker (SvelteKit) ──▶ D1 / R2
 
 ### 4.1 Containers and the sandbox
 
-The spike (`spike/RESULTS.md`) showed this works: isolate gets writable cgroups in Cloudflare Containers and every limit below holds. Judge slots use the `standard-2` instance (1 full vCPU). The entrypoint sets up the cgroup tree itself, since there's no systemd.
+The spike (`spike/RESULTS.md`) showed this works: isolate gets writable cgroups in Cloudflare Containers and every limit below holds. The entrypoint sets up the cgroup tree itself, since there's no systemd.
+
+**One judge per container, one vCPU per judge.** Each container runs one submission at a time on its own full vCPU. We don't run several sandboxes in one bigger container, because:
+
+- Timing stays as steady as the spike measured. Parallel sandboxes would share cache and memory bandwidth.
+- A crashed container loses one submission, not several.
+- The agent stays simple, with no core pinning.
+- Pools grow and shrink one judge at a time.
+
+**Instance size:** a custom size of 1 vCPU, about 3 GiB memory and about 6 GB disk, passed to `start()`. That fits a Java submission plus compiling, and costs about half of `standard-2` (1 vCPU, 6 GiB), since memory is billed on reserved size. Check that Cloudflare accepts this memory-to-CPU ratio. If not, use `standard-2`. CPU is billed on use, so it costs the same however judges are split. A 5-hour contest with 8 judges costs roughly $1 with the custom size, or $2 to $3 with `standard-2`.
 
 Each container runs a small judge agent, written in Go, listening on a local port. The `JudgeSlot` DO drives it over that port. The container has no internet (`enableInternet: false`), so the DO fetches test data from R2 and pushes it in. The agent caches test data by content hash, so each container downloads a problem's data once.
 
@@ -92,13 +101,14 @@ Every compile and run happens inside isolate, with these limits:
 | Memory | cgroup v2 `memory.max`, set well below the container's own memory so the container never runs out |
 | CPU time and wall time | Both, per run. Wall time catches programs that sleep or block |
 | Processes | `pids.max`, which stops fork bombs |
-| File writes | Read-only root, small size-capped tmpfs as the working directory, `RLIMIT_FSIZE` |
+| File writes | Read-only root, `RLIMIT_FSIZE` per file, and a size-capped tmpfs (for example 64 MB) as each box's working directory, so many small files can't fill the container's disk either |
 | Output | Capped at the agent. Going over gives Output Limit Exceeded |
 | Network | Empty network namespace inside the container, which has no internet anyway |
 | System calls | isolate's built-in seccomp filter, as a second layer |
 
 - Compiling uses its own, looser limits.
 - Every submission gets a fresh box. Nothing persists between runs.
+- **A submission can't take its container down.** The spike showed out-of-memory, fork bombs, huge output, infinite loops and sleeps all stay inside the box, and the container keeps answering. The container itself only dies from an agent bug, the agent using too much memory, or Cloudflare restarting the machine. Then the slot's Durable Object sees the exit through `monitor()`, the submission's lease expires so it goes back on the queue, and the container restarts (0.5 to 3.5 s).
 - Total judging time per submission is capped (for example 3 times the sum of the time limits), so one slow program can't hold a slot for minutes.
 - **Time limits use CPU time, never wall time.** CPU time varied about 3 to 4% between runs in the spike, with the slowest run up to 18% above the fastest. Wall limits are a backstop at 2 to 3 times the CPU limit. The problem editor suggests limits of at least 1.5 times the reference solution's time.
 - **Near-limit TLEs get one automatic rerun.** If a test times out within 10% of the limit, it's run again, and the faster time counts. Judges see how close every TLE was.
@@ -411,10 +421,11 @@ What it got wrong, and what we do instead:
 6. **Team side.** Submit, live verdicts, sample runs and custom input, clarifications, announcements, rate limits.
 7. **Interactive and test box problems.**
 8. **Contest day extras.** Problemset and login sheet PDFs, balloons and runners, rejudge with preview, reveal, exports.
-9. **Hardening.** A load test simulating 300 teams submitting at the same time in the last ten minutes. A security review of every endpoint against section 2. A full practice contest with real people.
+9. **Hardening.** A load test simulating 300 teams submitting at the same time in the last ten minutes. A crash test: kill a judge container mid-submission (and make the agent run out of memory) and check the submission is requeued, judged once, and the container comes back. A security review of every endpoint against section 2. A full practice contest with real people.
 
 ## 19. Open questions
 
+- Does Cloudflare accept a custom 1 vCPU, 3 GiB instance? Check at step 4.
 - One image with every toolchain, or one per language? The spike image (GCC and Python) was 470 MB and started in 0.5 to 3.5 s. Java and .NET will add a lot, so measure cold starts again once they're in.
 - Similarity check for copied code after online contests. Left out for now.
 - Teams of several people in open contests. Solo only for now.

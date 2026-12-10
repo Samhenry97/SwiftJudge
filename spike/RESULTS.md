@@ -56,7 +56,7 @@ What this means for SwiftJudge:
 - Judge by CPU time, never wall time. Wall limits are only a backstop, at 2 to 3 times the CPU limit.
 - Set time limits at least 1.5 times the reference solution's CPU time. That's normal practice anyway and covers the ~18% worst case.
 - A TLE within about 10% of the limit could be noise. Show judges how close it was, and consider one automatic rerun for those.
-- Use standard-2 (1 full vCPU) for judge slots. Half a vCPU halves throughput and makes wall limits harder to set.
+- Give each judge 1 full vCPU. Half a vCPU halves throughput and makes wall limits harder to set. PLAN.md section 4.1 picks the exact size.
 
 ## Cold starts
 
