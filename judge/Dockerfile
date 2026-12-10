@@ -17,10 +17,15 @@ RUN git rev-parse --short HEAD > /src/isolate-commit \
 	&& make isolate \
 	&& (make default.cf || sed -e 's|@BOXDIR@|/var/local/lib/isolate|' default.cf.in > default.cf)
 
-FROM --platform=$PLATFORM golang:1.24 AS agent
+# The agent builds on the host's own platform and cross-compiles for the target. Go crashes under
+# Docker's amd64 emulation on Apple Silicon (fatal error: lfstack.push), so it must not run there.
+FROM --platform=$BUILDPLATFORM golang:1.24 AS agent
+ARG PLATFORM
 WORKDIR /src
 COPY agent/ .
-RUN go test ./... && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /judge-agent .
+RUN go test ./... \
+	&& CGO_ENABLED=0 GOOS=linux GOARCH="${PLATFORM#linux/}" \
+		go build -trimpath -ldflags='-s -w' -o /judge-agent .
 
 FROM --platform=$PLATFORM debian:trixie-slim
 ARG KOTLIN_VERSION=2.5.0
