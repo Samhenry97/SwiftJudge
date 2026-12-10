@@ -34,10 +34,40 @@
 		// Emails sent (sign-up, resend, reset), per IP.
 		{ "name": "EMAIL_LIMIT", "namespace_id": "2103", "simple": { "limit": 5, "period": 60 } }
 	],
+	// Judging (PLAN.md section 3). The classes live in src/lib/server/durable/ and
+	// scripts/worker-exports.js adds them to the adapter's _worker.js after `vite build`.
+	// `vite dev` can't run Durable Objects, so judging only works in deployed builds or with
+	// wrangler.local.jsonc.
+	"durable_objects": {
+		"bindings": [
+			{ "name": "CONTEST_ROOM", "class_name": "ContestRoom" },
+			{ "name": "JUDGE_SLOT", "class_name": "JudgeSlot" },
+			{ "name": "JUDGE_FLEET", "class_name": "JudgeFleet" }
+		]
+	},
+	"exports": {
+		"ContestRoom": { "type": "durable-object", "storage": "sqlite" },
+		"JudgeSlot": { "type": "durable-object", "storage": "sqlite" },
+		"JudgeFleet": { "type": "durable-object", "storage": "sqlite" }
+	},
+	// One container per JudgeSlot. There's no max_instances under this policy, so JudgeFleet caps
+	// running containers at MAX_JUDGES in code.
+	"containers": [
+		{
+			"class_name": "JudgeSlot",
+			"scheduling_policy": "durable_object",
+			"images": { "judge": { "dockerfile": "./judge/Dockerfile" } }
+		}
+	],
 	"vars": {
 		"MAIL_FROM": "no-reply@swiftjudge.com",
 		// Site accounts with one of these confirmed emails become site admins when they sign in.
-		"ADMIN_EMAILS": "smlhnry@gmail.com"
+		"ADMIN_EMAILS": "smlhnry@gmail.com",
+		// Most judge containers running at once, across every contest.
+		"MAX_JUDGES": "24",
+		// "standard-2" (1 vCPU, 6 GiB) works. "custom" asks for 1 vCPU, 3 GiB and 6 GB disk, which
+		// costs about half as much if Cloudflare accepts it (PLAN.md section 19).
+		"JUDGE_INSTANCE": "standard-2"
 	}
 	// Secrets (`wrangler secret put`, or .dev.vars in dev):
 	//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET

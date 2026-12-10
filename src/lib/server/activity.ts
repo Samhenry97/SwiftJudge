@@ -17,7 +17,13 @@ export const ACTIONS = {
 	'login.enabled': 'Turned on a login',
 	'login.signed_in': 'Signed in',
 	'staff.added': 'Added staff',
-	'staff.removed': 'Removed staff'
+	'staff.removed': 'Removed staff',
+	'verdict.confirmed': 'Confirmed a verdict',
+	'verdict.overridden': 'Changed a verdict',
+	'rejudge.started': 'Started a rejudge',
+	'rejudge.applied': 'Applied a rejudge',
+	'rejudge.discarded': 'Discarded a rejudge',
+	'judges.stopped': 'Stopped a judge'
 } as const;
 
 export type Action = keyof typeof ACTIONS;
