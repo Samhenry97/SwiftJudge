@@ -10,14 +10,14 @@ The browser is the `chrome-devtools` MCP server from the `chrome-devtools-mcp` p
 ## 1. Make sure the dev server is up
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5173/
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5174/
 ```
 
-A 200 means it's up. Otherwise start `pnpm dev` in the background and poll until 5173 answers. Vite hot-reloads, so edits show up on the next page load.
+A 200 means it's up. Otherwise start `pnpm dev` in the background and poll until 5174 answers. Vite hot-reloads, so edits show up on the next page load.
 
 ## 2. Open the page
 
-`new_page` with `url: "http://localhost:5173/..."`. It returns the page list. Pass that `pageId` to every later call.
+`new_page` with `url: "http://localhost:5174/..."`. It returns the page list. Pass that `pageId` to every later call.
 
 Chrome runs headless, set in `~/.config/cd4a/config.json`, so no window opens. It uses its own profile at `~/.cache/chrome-devtools-mcp/chrome-profile`, which persists between sessions. If a page bounces to sign-in, ask Sam to set `headless` to `false`, restart, sign in once and switch it back.
 

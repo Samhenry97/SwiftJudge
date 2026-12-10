@@ -101,6 +101,9 @@ Browser ──HTTP──▶ Worker (SvelteKit) ──▶ D1 / R2
 - **Leases:** every job handed out has a lease. If a slot dies mid-job, the lease runs out and the job goes back on the queue.
 - **Two lanes.** Official submissions always go first. Sample runs and test box queries use their own smaller pool, so a burst of sample runs never delays real verdicts.
 - **Pool size is a contest setting,** for example 8 judge slots and 2 box slots. An admin can change it mid-contest. Pools start at contest start, so nobody waits through cold starts, and stop when it ends.
+- **A site-wide cap.** A `JudgeFleet` Durable Object counts running containers, and a slot takes a seat from it before starting one. Past `MAX_JUDGES` (24 in `wrangler.jsonc`) no new container starts and the job waits. Seats expire without a heartbeat, so a vanished slot can't hold one.
+- **Idle judges stop.** A slot stops its container after 5 idle minutes, unless its contest is running and the pool is meant to stay warm. The container's own 10-minute inactivity timeout is a backstop.
+- **How the classes ship.** adapter-cloudflare builds `_worker.js` without Durable Objects, so `scripts/worker-exports.js` adds `export * from` `src/lib/server/durable/index.ts` after `vite build`, and wrangler bundles them on deploy. `vite dev` can't run Durable Objects, so judging only works in a deployed build. Pages that need the room show "Judging status isn't available" in dev.
 - **Permanent open contests** have no start, so their slots start on demand and stop after a few idle minutes. The first submission or sample run after a quiet spell waits for a cold start (0.5 to 3.5 s in the spike). The UI shows "Starting a judge..." during that wait.
 
 ## 4. Judging
@@ -144,6 +147,8 @@ Every compile and run happens inside isolate, with these limits:
 Each language has a baseline profile: compile command, run command, version, and multipliers for time and memory. Java and C# need more memory and processes than C.
 
 Starting set: C, C++, Java, Python 3, C#, Ruby, Visual Basic, Kotlin. Admins can add languages, disable them per contest, and see the exact version and compiler flags on a public page for teams.
+
+C# and Visual Basic compile with the .NET SDK's Roslyn compilers and run on .NET, since Debian no longer ships Mono's VB compiler. Versions in the image (`judge/bin/sj-versions`): GCC 14.2, OpenJDK 21, Python 3.13, .NET 10, Ruby 3.3, Kotlin 2.5. The image is 2.3 GB.
 
 All toolchains go in one container image at first. If cold starts get slow because of image size, split into per-language images, since the `durable_object` scheduling policy lets the DO pick an image at start.
 
@@ -245,8 +250,10 @@ Settings are stored as JSON on contests and problems and checked with one schema
 - **New problems start as contest only.** A contest admin who creates a problem for a private contest gets one that stays inside it.
 - **Unlocking:** that contest's admins can move a problem to shared. Only site admins can publish to the archive, or move a problem back down.
 - **Who can edit:** site admins, plus contest admins and judges of any contest that uses the problem.
-- **Versions.** Editing a problem creates a new version. Each contest pins one version, so an edit made for one contest never changes another. The editor lists every contest using the problem and which version each one pins, and asks whether to move this contest to the new version. Rejudges show which version they use.
-- **Problem package import.** Import the Kattis/ICPC problem package format (zip) with statements, samples, hidden tests, limits and checkers. Export the same format.
+- **Versions.** Each contest pins one version, so an edit made for one contest never changes another. A version is edited in place until it locks, so setting up a contest doesn't create dozens of versions. It locks when a submission is judged against it (the judge sets `frozen_at`), when a contest using it has started, when a second contest uses it, or when it's the archive's version. The next edit to a locked version copies it to a new version first, and the editor says so. The Versions page lists every contest using the problem and which version each one pins, with a button to move a contest to the newest version. Rejudges show which version they use.
+- **Files** (tests, images, checkers) live in R2 once each under `blobs/<sha256>`, and rows hold only the hash. A new version copies rows, never data. Custom checkers use the Kattis output validator interface (exit 42 accepts, 43 rejects) and can bring helper files like `validate.h`.
+- **Statements** are rendered on the server. Raw HTML is escaped and images can only point at the problem's own files, because staff of other contests can edit shared problems.
+- **Problem package import.** Import the Kattis/ICPC problem package format (zip, up to 40 MB) with statements, samples, hidden tests, limits and checkers. Both the legacy and the 2023-07 layouts work, and LaTeX statements are roughly converted to Markdown for an editor to tidy. Export the same format.
 - **Contest problems** get a letter, a balloon colour and the divisions that include them.
 - **Tags** describe the topic, for example `graphs`, `dynamic programming` or `greedy`. Admins manage one shared tag list so the same idea doesn't end up under three spellings. Problems also get an optional difficulty (1 to 5).
 
@@ -392,8 +399,8 @@ IDs are random (ULIDs). Times are UTC milliseconds.
 
 | Table | Key columns |
 |---|---|
-| `accounts` | id, username, display_name, email, email_verified_at, password_hash (optional), is_admin |
-| `account_identities` | account_id, provider (google or github), provider_user_id |
+| `accounts` | id, username, display_name, email, email_verified_at, password_hash (optional), is_admin, avatar_key, avatar_provider (google, github, upload or none) |
+| `account_identities` | account_id, provider (google or github), provider_user_id, picture (the provider's picture URL) |
 | `contest_logins` | id, contest_id, role (contest admin, judge, runner or team), username (unique per contest), password_hash, created_by, disabled_at |
 | `email_tokens` | token_hash, account_id, purpose (confirm or reset), expires_at |
 | `activity` | id, contest_id, actor (account or contest login), action, target, details (JSON), at |
@@ -403,18 +410,20 @@ IDs are random (ULIDs). Times are UTC milliseconds.
 | `contest_staff` | contest_id, account_id or invited_email, role (contest admin, judge or runner) |
 | `divisions` | id, contest_id, name, alias_prefix, audience_token |
 | `teams` | id, contest_id, division_id, account_id or contest_login_id, name, affiliation, alias, seat, extension_ms |
-| `languages` | id, name, version, compile_cmd, run_cmd, time_factor, memory_factor, enabled |
+| `languages` | id (like `cpp`), name, version, source_name, extensions, compile_cmd and run_cmd (argv JSON, `{memory_mb}` allowed), time_factor, memory_factor, max_processes, editor_mode, notes, enabled, ord |
 | `problems` | id, slug, visibility (contest only, shared or archive), created_by, current_version, difficulty, archive_version, archived_at |
-| `problem_versions` | problem_id, version, title, statement_md, kind, settings (JSON), checker_key, interactor_key |
+| `problem_versions` | problem_id, version, title, statement_md, kind, settings (JSON), programs (JSON: checker, interactor, testbox, each a blob hash, language and extra files), created_by, updated_at, frozen_at |
+| `problem_files` | problem_id, version, name, kind (image or attachment), hash, size, content_type |
 | `problem_search` | FTS5 table over archived problems' titles and statement text |
 | `tags` | id, slug, name |
 | `problem_tags` | problem_id, tag_id |
-| `problem_tests` | problem_id, version, ord, is_sample, input_hash, answer_hash |
+| `problem_tests` | problem_id, version, ord, name, is_sample, input_hash, answer_hash, input_size, answer_size |
 | `contest_problems` | contest_id, problem_id, version, letter, color, divisions (JSON) |
-| `submissions` | id, contest_id and team_id (both null for practice), account_id (practice only), problem_id, version, language_id, source_key, contest_time_ms, after_contest, state, verdict, published, claimed_by, claim_expires_at, row_version |
-| `test_results` | submission_id, ord, verdict, time_ms, memory_kb, exit_code, output_key |
-| `verdict_changes` | submission_id, from_verdict, to_verdict, by (system, judge account or rejudge id), note, at |
-| `rejudges` | id, contest_id, scope, state, created_by, preview (JSON) |
+| `submissions` | id, contest_id and team_id (both null for practice), account_id (practice only), problem_id, version, language_id, source_hash, contest_time_ms, after_contest, state (queued, judging or done), verdict, published, time_ms, memory_kb, compile_output, judge_message, note, lease_token, lease_expires_at, attempts, claimed_by, claim_expires_at, row_version |
+| `test_results` | submission_id, ord, verdict, time_ms, wall_ms, memory_kb, exit_code, signal, slower_time_ms (near-limit rerun), skipped, message, stderr, output_key |
+| `verdict_changes` | submission_id, contest_id, from and to verdict, from and to published, reason (judged, rejudge, confirm or override), by account or login, rejudge_id, note, at |
+| `rejudges` | id, contest_id, scope, problem_id or submission_id, preview, state (running, ready, applied or discarded), total, done, created_by |
+| `rejudge_items` | rejudge_id, submission_id, version, state, lease, attempts, old_verdict, new_verdict, result (JSON), applied_at |
 | `testbox_queries` | id, contest_id, team_id or account_id (practice), problem_id, input_key, output_key, at |
 | `clarifications` | id, contest_id, team_id, problem_id, question, answer, public, answered_by |
 | `announcements` | id, contest_id, body, at |
@@ -474,8 +483,8 @@ What it got wrong, and what we do instead:
 
 1. **Spike: judging in Containers.** Done on 2026-12-10, see `spike/RESULTS.md`. isolate works, every limit holds, and CPU timing is steady enough.
 2. **Skeleton.** Done on 2026-12-10 and deployed to swiftjudge.com. SvelteKit app, D1 schema and migrations, Google, GitHub and password sign-in with email confirmation, contest logins with username patterns, sessions, roles, the activity log, the design tokens with light and dark mode, and the layout.
-3. **Problems and languages.** Problem editor, versions, tests in R2, statement rendering with math, package import and export, language profiles.
-4. **Judging.** Contest DO queue, `JudgeSlot` pool, judge agent, comparison, verdicts, auto or hold, audit log, judge queue with claims, diff view.
+3. **Problems and languages.** Built on 2026-12-10, not yet deployed or tried in a browser. Problem editor, versions, tests in R2, statement rendering with math, package import and export, language profiles.
+4. **Judging.** Built on 2026-12-10, not yet deployed. The judge image passes its smoke test in local Docker (all 8 languages and every verdict), but nothing has run in Cloudflare containers yet. The board preview for rejudges waits for scoring in step 5. Contest DO queue, `JudgeSlot` pool, judge agent, comparison, verdicts, auto or hold, audit log, judge queue with claims, diff view.
 5. **Live contest.** Scoring, both boards, freeze, divisions, masking, audience link, projector mode, clock controls.
 6. **Team side.** Submit, live verdicts, sample runs and custom input, clarifications, announcements, rate limits.
 7. **Interactive and test box problems.**
@@ -485,7 +494,7 @@ What it got wrong, and what we do instead:
 
 ## 19. Open questions
 
-- Does Cloudflare accept a custom 1 vCPU, 3 GiB instance? Check at step 4.
+- Does Cloudflare accept a custom 1 vCPU, 3 GiB instance? Check on the first deploy with containers by setting `JUDGE_INSTANCE` to `custom`. It's `standard-2` until then.
 - One image with every toolchain, or one per language? The spike image (GCC and Python) was 470 MB and started in 0.5 to 3.5 s. Java and .NET will add a lot, so measure cold starts again once they're in.
 - Similarity check for copied code after online contests. Left out for now.
 - Teams of several people in open contests. Solo only for now.
@@ -502,3 +511,5 @@ What it got wrong, and what we do instead:
 - OAuth is hand-written (about 150 lines), because Arctic has no PKCE for GitHub.
 - The first site admin comes from `ADMIN_EMAILS` in `wrangler.jsonc`: a confirmed account with that email becomes an admin when it signs in. Admins can then make other admins.
 - Only staff signed in with a site account can close or reopen a contest, so a contest admin login can't lock itself out.
+- OAuth apps: one Google client and one GitHub App (not an OAuth App), each with both the swiftjudge.com and localhost:5174 callbacks. The GitHub App needs the "Email addresses: read-only" account permission. Production keys are Worker secrets, and dev keys are in `.dev.vars`.
+- Profile pictures are copied into R2 and served from `/avatars/...`, so pages never load images from Google or GitHub. The first provider you sign in with sets your picture, and that provider's sign-ins refresh it. You can upload your own (cropped to 256 px in the browser, which strips photo metadata), switch to a linked provider's picture, or remove it. After an upload or removal, sign-ins leave it alone. Contest logins have no picture.

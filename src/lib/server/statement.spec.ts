@@ -11,6 +11,31 @@ describe('renderStatement', () => {
 		expect(html).not.toContain('$');
 	});
 
+	it('keeps display math mid-sentence inside its paragraph', () => {
+		const html = renderStatement('Find $$\\sum_i a_i$$ for every query, then stop.\n', files);
+		expect(html.match(/<p>/g)).toHaveLength(1);
+		expect(html).toContain('katex-display');
+		expect(html).toMatch(/for every query, then stop\.<\/p>/);
+	});
+
+	it('renders display math on its own lines inside a paragraph', () => {
+		const html = renderStatement('The answer is\n$$\n\\sum_i a_i\n$$\nmodulo $p$.\n', files);
+		expect(html).toContain('<div class="math-block">');
+		expect(html).toContain('modulo');
+		expect(html).not.toContain('$');
+	});
+
+	it('does not join two display blocks across text', () => {
+		const html = renderStatement('$$a$$ and\n\n$$b$$\n', files);
+		expect(html.match(/katex-display/g)).toHaveLength(2);
+		expect(html).toContain('and');
+	});
+
+	it('renders \\[ \\] display math', () => {
+		expect(renderStatement('\\[\n\\frac{a}{b}\n\\]\n', files)).toContain('math-block');
+		expect(renderStatement('Use a\\[1\\] and a\\[2\\].\n', files)).toContain('a[1] and a[2]');
+	});
+
 	it('leaves prices alone', () => {
 		expect(renderStatement('It costs $5 and $6.', files)).toContain('$5 and $6');
 	});

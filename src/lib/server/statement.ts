@@ -27,6 +27,11 @@ function math(tex: string, displayMode: boolean) {
 	}
 }
 
+/** Display math with its lines to itself, as `$$...$$` or `\[...\]`. */
+const mathBlock =
+	/^[ \t]{0,3}(?:\$\$((?:[^$]|\$(?!\$))+?)\$\$|\\\[((?:[^\\]|\\(?!\]))+?)\\\])[ \t]*(?:\n|$)/;
+const mathBlockLine = new RegExp(mathBlock.source, 'm');
+
 const safeHref = (href: string) => /^(https?:|mailto:|#|\/(?!\/))/i.test(href.trim());
 
 /**
@@ -41,9 +46,11 @@ export function renderStatement(md: string, fileUrl: (name: string) => string | 
 			{
 				name: 'mathBlock',
 				level: 'block',
-				start: (src) => src.match(/\$\$|\\\[/)?.index,
+				// Only display math that has its lines to itself starts a block. A `$$` mid-sentence
+				// stays in its paragraph and goes to the inline rule, which renders it in display mode.
+				start: (src) => mathBlockLine.exec(src)?.index,
 				tokenizer(src) {
-					const m = /^(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\])[ \t]*(?:\n|$)/.exec(src);
+					const m = mathBlock.exec(src);
 					if (m) return { type: 'mathBlock', raw: m[0], text: (m[1] ?? m[2]).trim() };
 				},
 				renderer: (t) => `<div class="math-block">${math(t.text, true)}</div>\n`

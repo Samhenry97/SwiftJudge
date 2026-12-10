@@ -47,7 +47,8 @@
 		border: 1px solid var(--line);
 		padding: 0.3rem 0.6rem;
 	}
-	.statement :global(.math-block) {
+	.statement :global(.math-block),
+	.statement :global(p .katex-display) {
 		overflow-x: auto;
 		overflow-y: hidden;
 		margin: 1rem 0;
