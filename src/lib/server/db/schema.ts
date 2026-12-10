@@ -2,7 +2,8 @@
  * D1 schema (PLAN.md section 15). IDs are ULIDs, times are UTC milliseconds.
  *
  * Step 2 has the tables for accounts, logins, sessions, contests, staff, teams and the activity
- * log. Problems, judging and the rest arrive with the build steps that use them.
+ * log. Step 3 adds languages and problems. Judging and the rest arrive with the build steps that
+ * use them.
  */
 import { sql } from 'drizzle-orm';
 import {
@@ -11,6 +12,7 @@ import {
 	primaryKey,
 	sqliteTable,
 	text,
+	real,
 	uniqueIndex
 } from 'drizzle-orm/sqlite-core';
 
@@ -224,5 +226,191 @@ export const activity = sqliteTable(
 		index('activity_contest').on(t.contestId, t.at),
 		index('activity_at').on(t.at),
 		index('activity_action').on(t.action, t.at)
+	]
+);
+
+// ---------------------------------------------------------------------------------------------
+// Step 3: languages and problems (PLAN.md sections 4.2 and 6).
+//
+// Files (tests, checkers, statement images) live in R2 under `blobs/<sha256 hex>`, and rows store
+// only the hash. See `src/lib/server/blobs.ts`.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A language profile. Commands are argv arrays, run inside the sandbox with the box as the
+ * working directory. `{memory_mb}` in a command becomes the run's memory limit in MB, before the
+ * memory factor (for Java's -Xmx).
+ */
+export const languages = sqliteTable('languages', {
+	/** Short and stable, like "cpp" or "python3". Submissions point at it. */
+	id: text().primaryKey(),
+	name: text().notNull(),
+	/** The exact toolchain version, shown to teams. */
+	version: text().notNull().default(''),
+	/** File name the source is saved as, like "main.cpp" or "Main.java". */
+	sourceName: text().notNull(),
+	/** File extensions for uploads, without the dot. */
+	extensions: text({ mode: 'json' }).$type<string[]>().notNull(),
+	/** Null for languages with no compile step. */
+	compileCmd: text({ mode: 'json' }).$type<string[] | null>(),
+	runCmd: text({ mode: 'json' }).$type<string[]>().notNull(),
+	timeFactor: real().notNull().default(1),
+	memoryFactor: real().notNull().default(1),
+	/** pids.max for runs. Java, C# and Kotlin start many threads. */
+	maxProcesses: integer().notNull().default(1),
+	/** CodeMirror language for the editor. */
+	editorMode: text().notNull(),
+	/** Shown to teams, like "Name your public class Main." */
+	notes: text().notNull().default(''),
+	enabled: integer({ mode: 'boolean' }).notNull().default(true),
+	ord: integer().notNull().default(0),
+	createdAt: now()
+});
+
+export const PROBLEM_KINDS = ['standard', 'interactive', 'testbox'] as const;
+export type ProblemKind = (typeof PROBLEM_KINDS)[number];
+export const PROBLEM_VISIBILITY = ['contest', 'shared', 'archive'] as const;
+export type ProblemVisibility = (typeof PROBLEM_VISIBILITY)[number];
+
+export const problems = sqliteTable(
+	'problems',
+	{
+		id: text().primaryKey(),
+		/** Lowercase, unique across the site. */
+		slug: text().notNull(),
+		visibility: text({ enum: PROBLEM_VISIBILITY }).notNull().default('contest'),
+		createdBy: text().notNull(),
+		/** The version the editor works on. */
+		currentVersion: integer().notNull().default(1),
+		/** 1 to 5. */
+		difficulty: integer(),
+		/** The version the practice archive shows, once published. */
+		archiveVersion: integer(),
+		archivedAt: integer(),
+		createdAt: now()
+	},
+	(t) => [uniqueIndex('problems_slug').on(t.slug), index('problems_visibility').on(t.visibility)]
+);
+
+/** A program a problem runs: a checker, an interactor or a test box's hidden program. */
+export type ProgramRef = { hash: string; languageId: string; fileName: string };
+export type ProblemPrograms = {
+	/** Kattis output validator interface: `checker input answer feedback_dir < output`, 42 accepts. */
+	checker?: ProgramRef;
+	interactor?: ProgramRef;
+	testbox?: ProgramRef;
+};
+
+/**
+ * One version of a problem. A version can be edited in place until it's frozen. It freezes when
+ * the first submission is judged against it, when a contest using it starts, or when it's
+ * published to the archive. Editing a frozen version makes a new one.
+ */
+export const problemVersions = sqliteTable(
+	'problem_versions',
+	{
+		problemId: text()
+			.notNull()
+			.references(() => problems.id),
+		version: integer().notNull(),
+		title: text().notNull(),
+		statementMd: text().notNull().default(''),
+		kind: text({ enum: PROBLEM_KINDS }).notNull().default('standard'),
+		/** Partial overrides, read only through `resolveSettings`. */
+		settings: text({ mode: 'json' }).notNull().default({}),
+		programs: text({ mode: 'json' }).$type<ProblemPrograms>().notNull().default({}),
+		createdBy: text().notNull(),
+		createdAt: now(),
+		updatedAt: integer(),
+		frozenAt: integer()
+	},
+	(t) => [primaryKey({ columns: [t.problemId, t.version] })]
+);
+
+/** Ordered tests of a problem version. Samples are judged too, and shown on the problem page. */
+export const problemTests = sqliteTable(
+	'problem_tests',
+	{
+		problemId: text()
+			.notNull()
+			.references(() => problems.id),
+		version: integer().notNull(),
+		/** 1-based, in judging order. */
+		ord: integer().notNull(),
+		/** From the package, like "sample/1" or "secret/big-03". */
+		name: text().notNull(),
+		isSample: integer({ mode: 'boolean' }).notNull().default(false),
+		inputHash: text().notNull(),
+		answerHash: text().notNull(),
+		inputSize: integer().notNull(),
+		answerSize: integer().notNull()
+	},
+	(t) => [primaryKey({ columns: [t.problemId, t.version, t.ord] })]
+);
+
+/** Statement images and attachments teams can download. */
+export const problemFiles = sqliteTable(
+	'problem_files',
+	{
+		problemId: text()
+			.notNull()
+			.references(() => problems.id),
+		version: integer().notNull(),
+		/** As the statement refers to it, like "figure.png". */
+		name: text().notNull(),
+		kind: text({ enum: ['image', 'attachment'] }).notNull(),
+		hash: text().notNull(),
+		size: integer().notNull(),
+		contentType: text().notNull()
+	},
+	(t) => [primaryKey({ columns: [t.problemId, t.version, t.name] })]
+);
+
+export const tags = sqliteTable(
+	'tags',
+	{
+		id: text().primaryKey(),
+		slug: text().notNull(),
+		name: text().notNull()
+	},
+	(t) => [uniqueIndex('tags_slug').on(t.slug)]
+);
+
+export const problemTags = sqliteTable(
+	'problem_tags',
+	{
+		problemId: text()
+			.notNull()
+			.references(() => problems.id),
+		tagId: text()
+			.notNull()
+			.references(() => tags.id)
+	},
+	(t) => [primaryKey({ columns: [t.problemId, t.tagId] }), index('problem_tags_tag').on(t.tagId)]
+);
+
+export const contestProblems = sqliteTable(
+	'contest_problems',
+	{
+		contestId: text()
+			.notNull()
+			.references(() => contests.id),
+		problemId: text()
+			.notNull()
+			.references(() => problems.id),
+		/** The pinned version. */
+		version: integer().notNull(),
+		/** "A", "B", ... Sorts the problem list. */
+		letter: text().notNull(),
+		/** Balloon colour, as #rrggbb. */
+		color: text(),
+		/** Division IDs that get this problem. Null means every division. */
+		divisions: text({ mode: 'json' }).$type<string[] | null>(),
+		addedAt: now()
+	},
+	(t) => [
+		primaryKey({ columns: [t.contestId, t.problemId] }),
+		uniqueIndex('contest_problems_letter').on(t.contestId, t.letter),
+		index('contest_problems_problem').on(t.problemId)
 	]
 );
