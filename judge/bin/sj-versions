@@ -1,0 +1,12 @@
+#!/bin/sh
+# Prints each language's toolchain version, for the languages table.
+NET=$(ls /usr/local/dotnet/shared/Microsoft.NETCore.App | sort -V | tail -1)
+echo "c: GCC $(gcc -dumpfullversion)"
+echo "cpp: GCC $(g++ -dumpfullversion)"
+echo "java: $(java -version 2>&1 | head -1)"
+echo "python3: $(python3 --version)"
+echo "csharp: .NET $NET"
+echo "ruby: $(ruby --version)"
+echo "vb: .NET $NET"
+echo "kotlin: $(kotlinc -version 2>&1 | tail -1)"
+echo "isolate: $(cat /usr/local/etc/isolate-commit 2>/dev/null)"

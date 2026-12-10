@@ -420,3 +420,200 @@ export const contestProblems = sqliteTable(
 		index('contest_problems_problem').on(t.problemId)
 	]
 );
+
+// ---------------------------------------------------------------------------------------------
+// Step 4: judging (PLAN.md sections 3 and 4).
+//
+// D1 is the record. The ContestRoom Durable Object keeps the queue in memory and rebuilds it from
+// these rows when it wakes, including who holds each lease.
+// ---------------------------------------------------------------------------------------------
+
+export const SUBMISSION_STATES = ['queued', 'judging', 'done'] as const;
+export type SubmissionState = (typeof SUBMISSION_STATES)[number];
+
+/**
+ * Official submissions. Practice submissions (PLAN.md section 6.2) have no contest or team, and
+ * carry the account instead. Sample runs are never stored.
+ */
+export const submissions = sqliteTable(
+	'submissions',
+	{
+		id: text().primaryKey(),
+		/** Null for practice. */
+		contestId: text().references(() => contests.id),
+		/** Null for practice. */
+		teamId: text().references(() => teams.id),
+		/** Practice only. */
+		accountId: text().references(() => accounts.id),
+		problemId: text()
+			.notNull()
+			.references(() => problems.id),
+		/** The problem version it was last judged against. */
+		version: integer().notNull(),
+		languageId: text()
+			.notNull()
+			.references(() => languages.id),
+		/** Blob hash of the source (`src/lib/server/blobs.ts`). */
+		sourceHash: text().notNull(),
+		sourceSize: integer().notNull(),
+		/** Contest time when it arrived. Null for practice and for contests with no start time. */
+		contestTimeMs: integer(),
+		/** Sent after the contest ended, so it never changes the board. */
+		afterContest: integer({ mode: 'boolean' }).notNull().default(false),
+		state: text({ enum: SUBMISSION_STATES }).notNull().default('queued'),
+		/** Null until judged. After an override, the judge's verdict. */
+		verdict: text(),
+		/** Whether teams and the board see the verdict. False means held for a judge, or not judged. */
+		published: integer({ mode: 'boolean' }).notNull().default(false),
+		/** Highest CPU time and memory over all tests. */
+		timeMs: integer(),
+		memoryKb: integer(),
+		/** Compiler output, capped. Teams see it on a Compile Error. */
+		compileOutput: text(),
+		/** What went wrong on our side, for judges. Never shown to teams. */
+		judgeMessage: text(),
+		/** A note for the team from the judge who last overrode or confirmed the verdict. */
+		note: text(),
+		/** Random per handout. A result counts only if it carries the current lease. */
+		leaseToken: text(),
+		leaseExpiresAt: integer(),
+		/** How many times a slot has taken it, so a submission that kills judges can't loop. */
+		attempts: integer().notNull().default(0),
+		/** The judge reviewing it: an account or contest login ID, with a name for the queue. */
+		claimedBy: text(),
+		claimedByName: text(),
+		claimExpiresAt: integer(),
+		/** Bumped on every judge-visible change. Overrides against an old value are refused. */
+		rowVersion: integer().notNull().default(0),
+		createdAt: now(),
+		judgedAt: integer()
+	},
+	(t) => [
+		index('submissions_contest').on(t.contestId, t.createdAt),
+		index('submissions_contest_state').on(t.contestId, t.state),
+		index('submissions_team').on(t.teamId, t.createdAt),
+		index('submissions_account').on(t.accountId, t.createdAt),
+		index('submissions_problem').on(t.problemId, t.version)
+	]
+);
+
+/** One row per test of a submission's current judging. Replaced when a rejudge is applied. */
+export const testResults = sqliteTable(
+	'test_results',
+	{
+		submissionId: text()
+			.notNull()
+			.references(() => submissions.id),
+		ord: integer().notNull(),
+		verdict: text().notNull(),
+		timeMs: integer().notNull(),
+		wallMs: integer().notNull().default(0),
+		memoryKb: integer().notNull(),
+		exitCode: integer(),
+		signal: integer(),
+		/** A near-limit TLE ran twice. This is the slower run, which didn't count. */
+		slowerTimeMs: integer(),
+		/** Not run, for example once the total time was used up. */
+		skipped: integer({ mode: 'boolean' }).notNull().default(false),
+		/** From the comparison or the checker, for judges. */
+		message: text(),
+		/** Capped stderr. */
+		stderr: text(),
+		/** R2 key of the program's output, failing tests only, up to the display cap. */
+		outputKey: text(),
+		outputBytes: integer().notNull().default(0),
+		outputTruncated: integer({ mode: 'boolean' }).notNull().default(false)
+	},
+	(t) => [primaryKey({ columns: [t.submissionId, t.ord] })]
+);
+
+/** The audit log (PLAN.md section 4.7). Contest submissions only, never practice or sample runs. */
+export const verdictChanges = sqliteTable(
+	'verdict_changes',
+	{
+		id: text().primaryKey(),
+		submissionId: text()
+			.notNull()
+			.references(() => submissions.id),
+		contestId: text()
+			.notNull()
+			.references(() => contests.id),
+		/** Null for the first verdict. */
+		fromVerdict: text(),
+		toVerdict: text().notNull(),
+		fromPublished: integer({ mode: 'boolean' }),
+		toPublished: integer({ mode: 'boolean' }).notNull(),
+		/** judged: the system's verdict. confirm: a judge published a held one unchanged. */
+		reason: text({ enum: ['judged', 'confirm', 'override', 'rejudge'] }).notNull(),
+		byAccountId: text().references(() => accounts.id),
+		byLoginId: text().references(() => contestLogins.id),
+		rejudgeId: text(),
+		note: text(),
+		at: now()
+	},
+	(t) => [
+		index('verdict_changes_submission').on(t.submissionId, t.at),
+		index('verdict_changes_contest').on(t.contestId, t.at)
+	]
+);
+
+export const REJUDGE_SCOPES = ['submission', 'problem', 'contest'] as const;
+export type RejudgeScope = (typeof REJUDGE_SCOPES)[number];
+export const REJUDGE_STATES = ['running', 'ready', 'applied', 'discarded'] as const;
+export type RejudgeState = (typeof REJUDGE_STATES)[number];
+
+/**
+ * A rejudge of one submission, a problem or a contest. With `preview`, results wait in
+ * `rejudge_items` until an admin applies or discards them. Without it, each result applies as it
+ * arrives.
+ */
+export const rejudges = sqliteTable(
+	'rejudges',
+	{
+		id: text().primaryKey(),
+		contestId: text()
+			.notNull()
+			.references(() => contests.id),
+		scope: text({ enum: REJUDGE_SCOPES }).notNull(),
+		problemId: text().references(() => problems.id),
+		submissionId: text().references(() => submissions.id),
+		preview: integer({ mode: 'boolean' }).notNull().default(false),
+		state: text({ enum: REJUDGE_STATES }).notNull().default('running'),
+		total: integer().notNull().default(0),
+		done: integer().notNull().default(0),
+		createdBy: text().notNull(),
+		createdByName: text().notNull(),
+		createdAt: now(),
+		finishedAt: integer()
+	},
+	(t) => [index('rejudges_contest').on(t.contestId, t.createdAt)]
+);
+
+/** One submission in a rejudge, with its new result until it's applied. */
+export const rejudgeItems = sqliteTable(
+	'rejudge_items',
+	{
+		rejudgeId: text()
+			.notNull()
+			.references(() => rejudges.id),
+		submissionId: text()
+			.notNull()
+			.references(() => submissions.id),
+		/** The problem version this rejudge uses: the contest's pinned one when it started. */
+		version: integer().notNull(),
+		state: text({ enum: SUBMISSION_STATES }).notNull().default('queued'),
+		leaseToken: text(),
+		leaseExpiresAt: integer(),
+		attempts: integer().notNull().default(0),
+		oldVerdict: text(),
+		newVerdict: text(),
+		/** The judge's full result as JSON, applied to the submission later in preview mode. */
+		result: text({ mode: 'json' }),
+		appliedAt: integer()
+	},
+	(t) => [
+		primaryKey({ columns: [t.rejudgeId, t.submissionId] }),
+		index('rejudge_items_state').on(t.rejudgeId, t.state),
+		index('rejudge_items_submission').on(t.submissionId)
+	]
+);

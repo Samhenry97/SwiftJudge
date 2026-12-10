@@ -1,0 +1,256 @@
+/**
+ * JudgeSlot: owns one judge container (PLAN.md sections 3 and 4.1). Named "<room>-<lane>-<n>",
+ * so slots only ever exist under names the room chooses, and the room only uses indexes below
+ * the contest's pool size.
+ *
+ * When woken it takes a seat from JudgeFleet, starts its container if needed, and keeps asking
+ * its room for jobs until there are none. Then it stops the container after IDLE_MS, unless the
+ * contest is running and the room wants judges kept warm. The container also has an inactivity
+ * timeout as a backstop, so it stops even if this object never runs again.
+ */
+import { DurableObject } from 'cloudflare:workers';
+import { getDb } from '../db/index.ts';
+import { blobKey } from '../blobs.ts';
+import type { JudgeRequest, JudgeResponse } from '../judging/protocol.ts';
+import { buildRequest, judgingError, type Handout } from '../judging/results.ts';
+import { parseSlotName } from '../judging/rules.ts';
+import { fleetStub, maxJudges, roomStub } from '../judging/stubs.ts';
+
+const PORT = 8080;
+const MINUTE = 60_000;
+/** Stop an idle container after this long. */
+const IDLE_MS = 5 * MINUTE;
+/** The container's own backstop, in case this object never wakes to stop it. */
+const INACTIVITY_MS = 10 * MINUTE;
+/** Cold starts took 0.5 to 6.6 s in the spike. */
+const START_TIMEOUT_MS = 60_000;
+/** Compiling and uploading on top of the run time limits. */
+const JOB_OVERHEAD_MS = 2 * MINUTE;
+
+export class JudgeSlot extends DurableObject<Env> {
+	private loop: Promise<void> | null = null;
+	private starting: Promise<boolean> | null = null;
+	private name = '';
+
+	private get container(): Container {
+		const c = this.ctx.container;
+		if (!c) throw new Error('This Durable Object has no container.');
+		return c;
+	}
+
+	private agent(path: string, init?: RequestInit) {
+		return this.container.getTcpPort(PORT).fetch(`http://judge${path}`, init);
+	}
+
+	/** Starts pulling work, or only starts the container when `warm` is set. */
+	async wake(name: string, warm = false): Promise<void> {
+		if (!parseSlotName(name)) throw new Error(`Bad slot name ${name}`);
+		if (this.name !== name) {
+			this.name = name;
+			this.ctx.storage.kv.put('name', name);
+		}
+		if (warm) {
+			if (await this.ensureContainer()) await this.setIdleAlarm();
+			// Warm slots still pull any work waiting.
+		}
+		this.loop ??= this.run().finally(() => (this.loop = null));
+		this.ctx.waitUntil(this.loop);
+	}
+
+	private async run() {
+		const { room } = parseSlotName(this.name)!;
+		const rooms = roomStub(this.env, room);
+		for (;;) {
+			const h = await rooms.next(room, this.name);
+			if (!h) break;
+			if (!(await this.ensureContainer())) {
+				// The fleet is full or the container won't start. Let another slot try.
+				await rooms.giveBack(room, h, true);
+				break;
+			}
+			const result = await this.judge(room, h);
+			if (result) await rooms.finish(room, h, result);
+			this.ctx.storage.kv.put('lastWork', Date.now());
+		}
+		await this.setIdleAlarm();
+	}
+
+	/** Judges one job. Null means the container failed, so the job went back to the queue. */
+	private async judge(room: string, h: Handout): Promise<JudgeResponse | null> {
+		const rooms = roomStub(this.env, room);
+		const db = getDb(this.env.DB);
+		const built = await buildRequest(db, h, async (hash) => {
+			const o = await this.env.FILES.get(blobKey(hash));
+			return o ? o.text() : null;
+		});
+		if ('error' in built) return judgingError(built.error);
+
+		const abort = new AbortController();
+		// Keep the lease alive, and stop if the room gave the job to someone else.
+		const renew = setInterval(async () => {
+			try {
+				if (!(await rooms.renew(room, h))) abort.abort('lease lost');
+			} catch {
+				// The room is restarting. The lease is long enough to try again next minute.
+			}
+		}, MINUTE);
+		try {
+			await this.upload(built.files, abort.signal);
+			let res = await this.post(built.request, abort.signal);
+			if (res.missing?.length) {
+				// The agent dropped files from its cache in between. Send them again, once.
+				await this.upload(res.missing, abort.signal);
+				res = await this.post(built.request, abort.signal);
+			}
+			if (res.missing?.length) return judgingError('The judge kept losing test files.');
+			return res;
+		} catch (e) {
+			if (abort.signal.reason === 'lease lost') return null;
+			if ((e as { tooLong?: boolean }).tooLong) {
+				await this.stopContainer('judging took too long');
+				return judgingError('Judging took longer than the total time cap.');
+			}
+			console.error('judge container failed', this.name, e);
+			await this.stopContainer('judge failed');
+			await rooms.giveBack(room, h);
+			return null;
+		} finally {
+			clearInterval(renew);
+		}
+	}
+
+	/** Sends the agent whatever test data and programs it doesn't have yet. */
+	private async upload(hashes: string[], signal: AbortSignal) {
+		const res = await this.agent('/files/missing', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ hashes }),
+			signal
+		});
+		if (!res.ok) throw new Error(`files/missing: ${res.status}`);
+		const { missing } = (await res.json()) as { missing: string[] };
+		for (const hash of missing) {
+			const o = await this.env.FILES.get(blobKey(hash));
+			if (!o) throw new Error(`Blob ${hash} is missing from R2`);
+			const put = await this.agent(`/files/${hash}`, {
+				method: 'PUT',
+				body: o.body,
+				headers: { 'content-length': String(o.size) },
+				signal
+			});
+			if (!put.ok) throw new Error(`files/${hash}: ${put.status} ${await put.text()}`);
+		}
+	}
+
+	/** Runs the job, capped at 3 times the time limits plus compiling (PLAN.md section 4.1). */
+	private async post(req: JudgeRequest, signal: AbortSignal): Promise<JudgeResponse> {
+		const runMs =
+			req.limits.timeMode === 'total' ? req.limits.timeMs : req.limits.timeMs * req.tests.length;
+		const cap = AbortSignal.timeout(3 * runMs + JOB_OVERHEAD_MS);
+		const both = AbortSignal.any([signal, cap]);
+		try {
+			const res = await this.agent('/judge', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(req),
+				signal: both
+			});
+			if (!res.ok) throw new Error(`judge: ${res.status} ${await res.text()}`);
+			return (await res.json()) as JudgeResponse;
+		} catch (e) {
+			if (cap.aborted && !signal.aborted)
+				throw Object.assign(new Error('too long'), { tooLong: true });
+			throw e;
+		}
+	}
+
+	/** Takes a fleet seat and starts the container. False if the fleet is full or it won't start. */
+	private async ensureContainer(): Promise<boolean> {
+		if (this.container.running) {
+			await fleetStub(this.env).heartbeat(this.name, maxJudges(this.env));
+			return true;
+		}
+		this.starting ??= this.start().finally(() => (this.starting = null));
+		return this.starting;
+	}
+
+	private async start(): Promise<boolean> {
+		const fleet = fleetStub(this.env);
+		if (!(await fleet.acquire(this.name, maxJudges(this.env)))) {
+			console.warn('judge fleet is full', this.name);
+			return false;
+		}
+		const c = this.container;
+		const instance =
+			(this.env.JUDGE_INSTANCE as string) === 'custom'
+				? { vcpu: 1, memoryMib: 3072, diskMb: 6000 }
+				: (this.env.JUDGE_INSTANCE as 'standard-2');
+		c.start({ image: c.images.judge, instance, enableInternet: false });
+		this.ctx.waitUntil(
+			c
+				.monitor()
+				.catch((e: unknown) => console.error('judge container exited', this.name, e))
+				.finally(() => fleet.release(this.name))
+		);
+		await c.setInactivityTimeout(INACTIVITY_MS);
+		this.ctx.storage.kv.put('lastWork', Date.now());
+		const until = Date.now() + START_TIMEOUT_MS;
+		while (Date.now() < until) {
+			try {
+				const r = await this.agent('/health', { signal: AbortSignal.timeout(1000) });
+				await r.body?.cancel();
+				if (r.ok) return true;
+			} catch {
+				// Not listening yet.
+			}
+			await scheduler.wait(200);
+		}
+		console.error('judge container did not start', this.name);
+		await this.stopContainer('did not start');
+		return false;
+	}
+
+	private async stopContainer(reason: string) {
+		try {
+			if (this.container.running) await this.container.destroy(reason);
+		} finally {
+			await fleetStub(this.env).release(this.name);
+		}
+	}
+
+	private async setIdleAlarm() {
+		if ((await this.ctx.storage.getAlarm()) === null) {
+			await this.ctx.storage.setAlarm(Date.now() + MINUTE);
+		}
+	}
+
+	/** Every minute while the container runs: heartbeat, and stop it once idle long enough. */
+	async alarm() {
+		this.name ||= this.ctx.storage.kv.get<string>('name') ?? '';
+		if (!this.name || !this.container.running) {
+			if (this.name) await fleetStub(this.env).release(this.name);
+			return;
+		}
+		if (this.loop) {
+			await this.ctx.storage.setAlarm(Date.now() + MINUTE);
+			return;
+		}
+		const { room } = parseSlotName(this.name)!;
+		const warm = await roomStub(this.env, room)
+			.keepWarm(room, this.name)
+			.catch(() => false);
+		const idleFor = Date.now() - (this.ctx.storage.kv.get<number>('lastWork') ?? 0);
+		if (!warm && idleFor >= IDLE_MS) {
+			await this.stopContainer('idle');
+			return;
+		}
+		if (!(await fleetStub(this.env).heartbeat(this.name, maxJudges(this.env)))) {
+			await this.stopContainer('fleet full');
+			return;
+		}
+		// Pick up anything that arrived while the room thought this slot was busy.
+		this.loop ??= this.run().finally(() => (this.loop = null));
+		this.ctx.waitUntil(this.loop);
+		await this.ctx.storage.setAlarm(Date.now() + MINUTE);
+	}
+}

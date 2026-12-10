@@ -32,7 +32,13 @@ export const ACTIONS = {
 	'staff.removed': 'Removed staff',
 	'tag.created': 'Added a tag',
 	'tag.renamed': 'Renamed a tag',
-	'tag.deleted': 'Deleted a tag'
+	'tag.deleted': 'Deleted a tag',
+	'verdict.confirmed': 'Confirmed a verdict',
+	'verdict.overridden': 'Changed a verdict',
+	'rejudge.started': 'Started a rejudge',
+	'rejudge.applied': 'Applied a rejudge',
+	'rejudge.discarded': 'Discarded a rejudge',
+	'judges.stopped': 'Stopped a judge'
 } as const;
 
 export type Action = keyof typeof ACTIONS;
