@@ -1,0 +1,357 @@
+/*
+ * SwiftJudge design tokens (PLAN.md section 16): the samhenry.me palette, made more professional.
+ * Components only use the named colours below. Each mode sets its own values with light-dark(),
+ * and [data-theme] on <html> (from the theme cookie) overrides the system setting.
+ */
+:root {
+	color-scheme: light dark;
+
+	/* Base palette */
+	--teal-950: #0b1a1f;
+	--teal-900: #10262c;
+	--teal-850: #0c1f24;
+	--teal-800: #173840;
+	--teal-700: #1e4650;
+	--cream: #f4ecd2;
+	--cream-dim: #b9b39f;
+	--paper: #f8f5ec;
+
+	/* Surfaces and text */
+	--bg: light-dark(var(--paper), var(--teal-900));
+	--surface: light-dark(#ffffff, var(--teal-800));
+	--surface-2: light-dark(#efeadb, var(--teal-700));
+	--surface-sunk: light-dark(#f1ede1, var(--teal-850));
+	--text: light-dark(var(--teal-900), var(--cream));
+	--text-dim: light-dark(#4b5f63, var(--cream-dim));
+	--ink: light-dark(var(--teal-900), var(--teal-950));
+	--line: light-dark(#d8d1bd, #2a5560);
+
+	/* Accent: leaf green */
+	--accent: light-dark(#2e7a45, #86c28f);
+	--accent-fill: #86c28f;
+	--accent-fill-hover: #9bd0a3;
+	--on-accent: var(--teal-950);
+	--focus: light-dark(#1d6fa0, #6cc6e8);
+
+	/* States */
+	--sky: light-dark(#1d6fa0, #6cc6e8);
+	--sun: light-dark(#8a5d00, #ffcc4d);
+	--coral: light-dark(#b8441f, #ff7a59);
+	--berry: light-dark(#7b4cc0, #c99bff);
+	--orange: light-dark(#a8530c, #ffa04d);
+	--grey: light-dark(#5f6b6e, #9aa5a7);
+
+	/* Verdicts, always shown with a label */
+	--verdict-accepted: var(--accent);
+	--verdict-wrong: var(--coral);
+	--verdict-time: var(--sun);
+	--verdict-runtime: var(--berry);
+	--verdict-presentation: var(--orange);
+	--verdict-compile: var(--grey);
+	--verdict-pending: var(--sky);
+
+	--danger: var(--coral);
+	--danger-fill: light-dark(#fde5dc, #4a2a24);
+	--notice-fill: light-dark(#e3f1e5, #1f4a3a);
+
+	/* Shapes */
+	--outline-w: 1.5px;
+	--outline: var(--outline-w) solid var(--ink);
+	--radius: 8px;
+	--shadow: 2px 2px 0 var(--ink);
+
+	/* Type */
+	--font-display: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', system-ui, sans-serif;
+	--font-body: 'Inter Variable', 'Inter', system-ui, sans-serif;
+	--font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+
+	--content: 68rem;
+}
+
+:root[data-theme='light'] {
+	color-scheme: light;
+}
+:root[data-theme='dark'] {
+	color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html {
+	-webkit-text-size-adjust: 100%;
+}
+
+body {
+	margin: 0;
+	min-height: 100dvh;
+	display: flex;
+	flex-direction: column;
+	background: var(--bg);
+	color: var(--text);
+	font-family: var(--font-body);
+	font-size: 1rem;
+	line-height: 1.55;
+	-webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+	font-family: var(--font-display);
+	font-weight: 700;
+	line-height: 1.15;
+	letter-spacing: -0.01em;
+	margin: 0 0 0.5em;
+}
+h1 {
+	font-size: 2rem;
+}
+h2 {
+	font-size: 1.35rem;
+	margin-top: 1.75rem;
+}
+h3 {
+	font-size: 1.1rem;
+}
+
+p {
+	margin: 0 0 1em;
+}
+
+a {
+	color: var(--accent);
+	text-underline-offset: 0.15em;
+}
+
+code,
+kbd,
+pre,
+.mono {
+	font-family: var(--font-mono);
+	font-size: 0.92em;
+}
+
+.num {
+	font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.wrap {
+	width: 100%;
+	max-width: var(--content);
+	margin: 0 auto;
+	padding: 0 1.25rem;
+}
+
+.narrow {
+	max-width: 26rem;
+}
+
+.dim {
+	color: var(--text-dim);
+}
+
+/* Panels */
+.card {
+	background: var(--surface);
+	border: var(--outline);
+	border-radius: var(--radius);
+	box-shadow: var(--shadow);
+	padding: 1.25rem;
+}
+
+/* Buttons */
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	padding: 0.5rem 0.95rem;
+	font: inherit;
+	font-weight: 600;
+	font-size: 0.95rem;
+	line-height: 1.3;
+	color: var(--text);
+	background: var(--surface);
+	border: var(--outline);
+	border-radius: var(--radius);
+	box-shadow: var(--shadow);
+	cursor: pointer;
+	text-decoration: none;
+	transition:
+		transform 80ms ease,
+		box-shadow 80ms ease,
+		background 80ms ease;
+}
+.btn:hover {
+	background: var(--surface-2);
+}
+.btn:active {
+	transform: translate(2px, 2px);
+	box-shadow: none;
+}
+.btn.primary {
+	background: var(--accent-fill);
+	color: var(--on-accent);
+}
+.btn.primary:hover {
+	background: var(--accent-fill-hover);
+}
+.btn.danger {
+	color: var(--danger);
+}
+.btn.small {
+	padding: 0.25rem 0.6rem;
+	font-size: 0.85rem;
+}
+.btn.wide {
+	width: 100%;
+}
+.btn:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+	transform: none;
+	box-shadow: var(--shadow);
+}
+
+.link-btn {
+	background: none;
+	border: 0;
+	padding: 0;
+	font: inherit;
+	color: var(--accent);
+	text-decoration: underline;
+	text-underline-offset: 0.15em;
+	cursor: pointer;
+}
+
+/* Forms */
+.field {
+	display: flex;
+	flex-direction: column;
+	gap: 0.3rem;
+	margin-bottom: 1rem;
+}
+.field > span {
+	font-weight: 600;
+	font-size: 0.9rem;
+}
+.field small {
+	color: var(--text-dim);
+	font-size: 0.85rem;
+}
+
+input[type='text'],
+input[type='email'],
+input[type='password'],
+input[type='number'],
+input[type='search'],
+input:not([type]),
+select,
+textarea {
+	font: inherit;
+	color: var(--text);
+	background: var(--surface-sunk);
+	border: var(--outline);
+	border-radius: var(--radius);
+	padding: 0.5rem 0.65rem;
+	width: 100%;
+}
+textarea {
+	font-family: var(--font-mono);
+	font-size: 0.9rem;
+	min-height: 7rem;
+	resize: vertical;
+}
+input::placeholder,
+textarea::placeholder {
+	color: var(--text-dim);
+	opacity: 0.8;
+}
+
+.row {
+	display: flex;
+	gap: 0.75rem;
+	align-items: center;
+	flex-wrap: wrap;
+}
+.stack > * + * {
+	margin-top: 0.75rem;
+}
+
+/* Messages */
+.error,
+.notice {
+	border: var(--outline);
+	border-radius: var(--radius);
+	padding: 0.6rem 0.85rem;
+	margin-bottom: 1rem;
+}
+.error {
+	background: var(--danger-fill);
+}
+.notice {
+	background: var(--notice-fill);
+}
+
+/* Tables */
+.table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 0.95rem;
+}
+.table th,
+.table td {
+	text-align: left;
+	padding: 0.5rem 0.6rem;
+	border-bottom: 1px solid var(--line);
+	vertical-align: top;
+}
+.table th {
+	font-size: 0.8rem;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--text-dim);
+	font-weight: 600;
+}
+.table-wrap {
+	overflow-x: auto;
+}
+
+/* Small labels: roles, states, verdicts */
+.tag {
+	display: inline-block;
+	padding: 0.05rem 0.5rem;
+	border: 1px solid currentColor;
+	border-radius: 999px;
+	font-size: 0.8rem;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	* {
+		transition: none !important;
+		animation: none !important;
+	}
+}

@@ -1,0 +1,47 @@
+{
+	"name": "swiftjudge",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"imports": {
+		"#lib": "./src/lib/index.ts",
+		"#lib/*": "./src/lib/*"
+	},
+	"scripts": {
+		"dev": "vite dev",
+		"build": "wrangler types --check && vite build",
+		"preview": "wrangler dev --port 4174",
+		"prepare": "svelte-kit sync || echo ''",
+		"check": "wrangler types --check && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"gen": "wrangler types",
+		"lint": "prettier --check .",
+		"format": "prettier --write .",
+		"test:unit": "vitest",
+		"test": "vitest --run",
+		"db:generate": "drizzle-kit generate",
+		"db:migrate": "wrangler d1 migrations apply DB --remote",
+		"db:backup": "wrangler d1 export DB --remote --output=backups/swiftjudge-$(date +%Y%m%d-%H%M%S).sql",
+		"deploy": "pnpm build && wrangler deploy"
+	},
+	"devDependencies": {
+		"@sveltejs/adapter-cloudflare": "^8.0.4",
+		"@sveltejs/kit": "^3.5.2",
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@types/node": "^26.6.11",
+		"drizzle-kit": "^0.31.11",
+		"drizzle-orm": "^0.45.4",
+		"prettier": "^3.10.2",
+		"prettier-plugin-svelte": "^4.2.0",
+		"svelte": "^5.60.2",
+		"svelte-check": "^4.7.9",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.2",
+		"vitest": "^5.1.2",
+		"wrangler": "^4.172.1"
+	},
+	"dependencies": {
+		"@fontsource-variable/bricolage-grotesque": "^5.3.1",
+		"@fontsource-variable/inter": "^5.3.1",
+		"@fontsource-variable/jetbrains-mono": "^5.3.1"
+	}
+}

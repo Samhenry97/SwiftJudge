@@ -11,4 +11,20 @@ A programming contest system for in-person and online contests: problems, automa
 - Docker Desktop, for building the judge image
 - A Wrangler login (`npx wrangler login`)
 
-There's no app to run yet. See PLAN.md section 18 for what comes next.
+## Running it
+
+```sh
+pnpm install
+cp .dev.vars.example .dev.vars   # then fill in the OAuth keys
+pnpm dev                         # http://localhost:5174
+```
+
+Dev uses the live D1 database and R2 bucket, so what you do locally is real.
+
+| Command            | Does                                                 |
+| ------------------ | ---------------------------------------------------- |
+| `pnpm test`        | Unit tests                                           |
+| `pnpm check`       | Type-check everything                                |
+| `pnpm db:generate` | Write a migration from `src/lib/server/db/schema.ts` |
+| `pnpm db:migrate`  | Apply migrations to the live database                |
+| `pnpm deploy`      | Build and deploy to swiftjudge.com                   |

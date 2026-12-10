@@ -4,8 +4,9 @@ A programming contest system at swiftjudge.com: problems, judging, live scoreboa
 
 ## Where things stand
 
-- Step 1 of the build order, the containers spike, is done. `spike/RESULTS.md` has the findings, and `spike/` holds the throwaway Worker, image and judge agent it used. Nothing from it is deployed.
-- Step 2, the app skeleton, is next. There's no app code yet.
+- Step 1, the containers spike, is done. `spike/RESULTS.md` has the findings, and `spike/` holds the throwaway Worker, image and judge agent it used. Nothing from it is deployed.
+- Step 2, the app skeleton, is done and deployed to swiftjudge.com: sign-in (password, Google, GitHub), email confirmation and resets, sessions, roles, contest logins, staff, the activity log, and light and dark mode.
+- Step 3, problems and languages, is next.
 
 ## Stack
 
@@ -20,4 +21,5 @@ SvelteKit with Svelte 5 runes on Cloudflare Workers. D1 for records, R2 for file
 - Only official submissions go in the audit log. Sample runs are never stored.
 - Time limits are judged on CPU time, never wall time.
 - Containers cost money while running. Cap how many can exist in code, stop them when idle, and confirm with Sam before deploying anything that starts containers.
+- Deploy with `pnpm deploy`. Apply migrations to the live database with `pnpm db:migrate`.
 - Formatting: Prettier with tabs, single quotes and 100-character lines (`prettier.config.js`).

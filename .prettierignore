@@ -1,0 +1,6 @@
+spike
+worker-configuration.d.ts
+migrations/meta
+pnpm-lock.yaml
+src/lib/server/data/common-passwords.txt
+*.md

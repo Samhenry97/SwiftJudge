@@ -23,7 +23,7 @@ We looked at [open-contest](https://github.com/bjucps/open-contest) for features
 - **Same Cloudflare account** as samhenry.me, so there's one Workers Paid plan. It gets its own Worker, D1 database, R2 bucket and Durable Object namespaces.
 - **Cloudflare members have access to the whole account.** Contest staff never need Cloudflare access, because admin, judge and runner are roles inside SwiftJudge. Deploy tokens are scoped to the SwiftJudge Worker and bucket.
 - **Spending cap in code.** Containers under the `durable_object` scheduling policy don't support `max_instances`, so the Worker enforces a site-wide maximum number of running slots across all contests (a site setting, for example 24). Slots only exist under fixed names, every slot stops when idle, and an admin page lists running slots with a stop button.
-- **Dev uses local D1 and local R2.** Production is only touched by deploys and by migrations Sam approves.
+- **Dev uses the live D1 and R2,** like samhenry.me. The bindings in `wrangler.jsonc` are marked `remote: true`, so there's one database and local edits are live edits. Dev runs on port 5174, because samhenry.me's dev server uses 5173.
 
 ## 2. Roles
 
@@ -59,7 +59,7 @@ So a site admin can hand a private contest to someone, for example a teacher run
 - **From a CSV column,** when importing teams.
 - A preview shows every username before anything is created, and flags clashes so the admin can fix them.
 
-**Passwords** for contest logins are always generated: three short, common words joined by dashes, for example `maple-river-stone`. They're easy to read off a card and type, with no lookalike characters to mistake. The word list leaves out offensive and confusable words. An admin can reset any contest login's password, which signs it out everywhere.
+**Passwords** for contest logins are always generated: three short, common words joined by dashes, for example `maple-river-stone`. They're easy to read off a card and type, with no lookalike characters to mistake. The word list leaves out offensive and confusable words. An admin can reset any contest login's password, which signs it out everywhere. Passwords are stored only as hashes, so the admin sees each one once: right after the logins are created or the password is reset. That's when login sheets print.
 
 One team login works on several devices at once, for teams whose members are in different places. Staff logins can too.
 
@@ -72,7 +72,7 @@ One team login works on several devices at once, for teams whose members are in 
 ### Sessions and security
 
 - Google and GitHub sign-in use OAuth with PKCE. An account can link both, and add a password.
-- **Site account passwords:** sign up with email, username and password, then confirm the email through a link. Forgotten passwords are reset through an emailed link. Email is sent with Cloudflare Email Sending. Passwords need at least 10 characters and are checked against a list of common passwords.
+- **Site account passwords:** sign up with email, username and password, then confirm the email through a link. Forgotten passwords are reset through an emailed link. Email is sent with Cloudflare Email Sending, from `no-reply@swiftjudge.com`. Passwords need at least 10 characters and are checked against a list of common passwords.
 - Sessions are random tokens in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie. The `sessions` table stores only a hash of each token. Sessions can be revoked. Site account sessions last 30 days. Contest login sessions end when the contest is closed or the password is reset.
 - All passwords are hashed (PBKDF2 through WebCrypto, which Workers support).
 - Every permission check runs on the server against the session. Nothing the browser sends decides a role.
@@ -365,7 +365,7 @@ Points per problem and the sample tie-breaker are optional settings. Partial sco
 ## 12. Printing
 
 - **Problemset PDF.** When the problems are ready, an admin clicks "Lock problemset". Browser Rendering prints a dedicated print page to PDF: cover page, one problem per page starting on a new page, problem letters, limits, sample tables and rendered math. The PDF is saved to R2 with the problem versions it used. Each division with its own problem set gets its own PDF. Editing a problem after locking shows a warning that the PDF is out of date.
-- **Login sheets.** A PDF with one card per login: the contest's sign-in address, role, username, password, and for teams the alias and real team name, with cut lines between cards. Team cards and staff cards print as separate PDFs, so staff passwords never end up in a pile of team cards.
+- **Login sheets.** Printed when logins are created or passwords reset, since passwords can't be shown later. A PDF with one card per login: the contest's sign-in address, role, username, password, and for teams the alias and real team name, with cut lines between cards. Team cards and staff cards print as separate PDFs, so staff passwords never end up in a pile of team cards.
 - **Print styles** are always light, whatever mode the screen is in.
 
 ## 13. Rate limits
@@ -473,7 +473,7 @@ What it got wrong, and what we do instead:
 ## 18. Build order
 
 1. **Spike: judging in Containers.** Done on 2026-12-10, see `spike/RESULTS.md`. isolate works, every limit holds, and CPU timing is steady enough.
-2. **Skeleton.** SvelteKit app, D1 schema and migrations, Google, GitHub and password sign-in with email confirmation, contest logins with username patterns, sessions, roles, the activity log, the design tokens with light and dark mode, and the layout.
+2. **Skeleton.** Done on 2026-12-10 and deployed to swiftjudge.com. SvelteKit app, D1 schema and migrations, Google, GitHub and password sign-in with email confirmation, contest logins with username patterns, sessions, roles, the activity log, the design tokens with light and dark mode, and the layout.
 3. **Problems and languages.** Problem editor, versions, tests in R2, statement rendering with math, package import and export, language profiles.
 4. **Judging.** Contest DO queue, `JudgeSlot` pool, judge agent, comparison, verdicts, auto or hold, audit log, judge queue with claims, diff view.
 5. **Live contest.** Scoring, both boards, freeze, divisions, masking, audience link, projector mode, clock controls.
@@ -497,3 +497,8 @@ What it got wrong, and what we do instead:
 - Code editor: CodeMirror 6.
 - Judge agent: Go.
 - Languages: open-contest's seven plus Kotlin.
+- SvelteKit 3 with `@sveltejs/adapter-cloudflare` 8, which keeps `wrangler.jsonc` and remote bindings in dev. Adapter 10 moves to `cloudflare.config.ts` and release-candidate Cloudflare packages, so it waits until those settle. Imports use `#lib/...` with file extensions.
+- Drizzle for queries and for generating migrations (`pnpm db:generate`). Wrangler applies them (`pnpm db:migrate`).
+- OAuth is hand-written (about 150 lines), because Arctic has no PKCE for GitHub.
+- The first site admin comes from `ADMIN_EMAILS` in `wrangler.jsonc`: a confirmed account with that email becomes an admin when it signs in. Admins can then make other admins.
+- Only staff signed in with a site account can close or reopen a contest, so a contest admin login can't lock itself out.

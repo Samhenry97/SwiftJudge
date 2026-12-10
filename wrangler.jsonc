@@ -1,0 +1,45 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "swiftjudge",
+	"compatibility_date": "2026-12-10",
+	"compatibility_flags": ["nodejs_als"],
+	"main": ".svelte-kit/cloudflare/_worker.js",
+	"assets": {
+		"binding": "ASSETS",
+		"directory": ".svelte-kit/cloudflare"
+	},
+	"workers_dev": false,
+	"preview_urls": false,
+	"observability": { "enabled": true },
+	"routes": [{ "pattern": "swiftjudge.com", "custom_domain": true }],
+	// `remote: true` means `pnpm dev` uses the live D1 and R2, like personal-site.
+	// There's one database, so local edits are live edits.
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "swiftjudge",
+			"database_id": "76016ee4-35f0-41dc-86cd-48c8f387d122",
+			"migrations_dir": "migrations",
+			"remote": true
+		}
+	],
+	"r2_buckets": [{ "binding": "FILES", "bucket_name": "swiftjudge", "remote": true }],
+	// Cloudflare Email Sending from swiftjudge.com: email confirmations and password resets.
+	// Remote in dev too, so confirmation links really arrive.
+	"send_email": [{ "name": "EMAIL", "remote": true }],
+	// Password sign-ins, per IP and per username. Cloudflare only allows 10 or 60 second periods.
+	"ratelimits": [
+		{ "name": "SIGNIN_IP_LIMIT", "namespace_id": "2101", "simple": { "limit": 20, "period": 60 } },
+		{ "name": "SIGNIN_USER_LIMIT", "namespace_id": "2102", "simple": { "limit": 8, "period": 60 } },
+		// Emails sent (sign-up, resend, reset), per IP.
+		{ "name": "EMAIL_LIMIT", "namespace_id": "2103", "simple": { "limit": 5, "period": 60 } }
+	],
+	"vars": {
+		"MAIL_FROM": "no-reply@swiftjudge.com",
+		// Site accounts with one of these confirmed emails become site admins when they sign in.
+		"ADMIN_EMAILS": "smlhnry@gmail.com"
+	}
+	// Secrets (`wrangler secret put`, or .dev.vars in dev):
+	//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET
+	// A GitHub OAuth app allows one callback URL, so .dev.vars holds a separate dev app's keys.
+}

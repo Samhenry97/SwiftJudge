@@ -1,0 +1,1 @@
+ALTER TABLE `account_identities` ADD `picture` text;
