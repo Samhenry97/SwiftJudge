@@ -196,6 +196,7 @@ Each problem uses its own setting if set, otherwise the contest's, otherwise the
 | Points per problem | Contest, problem |
 | Test box query cap and query penalty | Contest, problem |
 | Rate limits | Contest |
+| Show tags to teams | Contest |
 
 Settings are stored as JSON on contests and problems and checked with one schema in code. Code always reads settings through one `resolveSettings(system, contest, problem)` function.
 
@@ -212,6 +213,23 @@ Settings are stored as JSON on contests and problems and checked with one schema
 - **Versions.** Editing a problem creates a new version. Each contest pins one version, so an edit made for one contest never changes another. The editor lists every contest using the problem and which version each one pins, and asks whether to move this contest to the new version. Rejudges show which version they use.
 - **Problem package import.** Import the Kattis/ICPC problem package format (zip) with statements, samples, hidden tests, limits and checkers. Export the same format.
 - **Contest problems** get a letter, a balloon colour and the divisions that include them.
+- **Tags** describe the topic, for example `graphs`, `dynamic programming` or `greedy`. Admins manage one shared tag list so the same idea doesn't end up under three spellings. Problems also get an optional difficulty (1 to 5).
+
+### 6.1 Tags in contests
+
+Tags can give away the solution, so each contest has a **show tags to teams** setting, off by default. When it's off, tags never reach teams or the audience, in pages, JSON or WebSocket messages, the same way masked names are handled. Staff always see tags.
+
+### 6.2 Practice archive
+
+A public problem list where anyone with a site account can solve problems outside any contest.
+
+- **Search and filters:** search titles and statement text (D1 full-text search), filter by tag, difficulty, kind and source contest, and filter by solved, attempted or not tried. Sort by title, difficulty, number of solvers or newest.
+- **Tags in the archive** are hidden behind a "Show tags" switch that each user can turn on, so nobody gets spoiled by accident.
+- **What appears:** only problems an admin has published to the archive. Each archived problem pins a version, like a contest does. A problem used in a contest that hasn't ended stays out of the archive until the contest is over, even if it's published, so nothing leaks early.
+- **Practice submissions** go through the same judging as contest submissions, in the box lane with sample runs, behind official contest submissions. Judges start on demand and stop when idle, like permanent open contests. Practice verdicts are always automatic, and anything a contest would hold shows its automatic verdict.
+- **Progress:** each user sees which problems they've solved, their attempts, and their past submissions. Each problem shows how many people solved it. There's no board, streak or ranking.
+- **Sample runs, custom input and test box queries** work the same as in contests. Rate limits apply per user.
+- Practice submissions aren't part of any contest, so they never appear on a board or in a contest's audit log.
 
 ## 7. Interactive problems
 
@@ -245,6 +263,7 @@ Settings are stored as JSON on contests and problems and checked with one schema
 - **Countdown:** before the start, teams see a countdown and no problems.
 - **After the end:** teams can keep submitting and get verdicts, but nothing changes the board. A banner says the contest is over and that new submissions don't count, and those submissions are marked "after contest" everywhere they appear.
 - **Contest list:** signed-in site accounts see open contests (running, upcoming, permanent, finished) and any contests they're staff on. Private contests never appear in public lists.
+- **Practice:** the problem archive (section 6.2) sits next to the contest list in the main navigation.
 
 ## 9. Scoreboard
 
@@ -348,15 +367,18 @@ IDs are random (ULIDs). Times are UTC milliseconds.
 | `divisions` | id, contest_id, name, alias_prefix, audience_token |
 | `teams` | id, contest_id, division_id, account_id or team_login_id, name, affiliation, alias, seat, extension_ms |
 | `languages` | id, name, version, compile_cmd, run_cmd, time_factor, memory_factor, enabled |
-| `problems` | id, slug, current_version |
+| `problems` | id, slug, current_version, difficulty, archive_version (null if not published), archived_at |
 | `problem_versions` | problem_id, version, title, statement_md, kind, settings (JSON), checker_key, interactor_key |
+| `problem_search` | FTS5 table over archived problems' titles and statement text |
+| `tags` | id, slug, name |
+| `problem_tags` | problem_id, tag_id |
 | `problem_tests` | problem_id, version, ord, is_sample, input_hash, answer_hash |
 | `contest_problems` | contest_id, problem_id, version, letter, color, divisions (JSON) |
-| `submissions` | id, contest_id, team_id, problem_id, version, language_id, source_key, contest_time_ms, after_contest, state, verdict, published, claimed_by, claim_expires_at, row_version |
+| `submissions` | id, contest_id and team_id (both null for practice), account_id (practice only), problem_id, version, language_id, source_key, contest_time_ms, after_contest, state, verdict, published, claimed_by, claim_expires_at, row_version |
 | `test_results` | submission_id, ord, verdict, time_ms, memory_kb, exit_code, output_key |
 | `verdict_changes` | submission_id, from_verdict, to_verdict, by (system, judge account or rejudge id), note, at |
 | `rejudges` | id, contest_id, scope, state, created_by, preview (JSON) |
-| `testbox_queries` | id, contest_id, team_id, problem_id, input_key, output_key, at |
+| `testbox_queries` | id, contest_id, team_id or account_id (practice), problem_id, input_key, output_key, at |
 | `clarifications` | id, contest_id, team_id, problem_id, question, answer, public, answered_by |
 | `announcements` | id, contest_id, body, at |
 | `balloons` | id, contest_id, team_id, problem_id, first_solve, claimed_by, delivered_at, revoked |
@@ -421,7 +443,8 @@ What it got wrong, and what we do instead:
 6. **Team side.** Submit, live verdicts, sample runs and custom input, clarifications, announcements, rate limits.
 7. **Interactive and test box problems.**
 8. **Contest day extras.** Problemset and login sheet PDFs, balloons and runners, rejudge with preview, reveal, exports.
-9. **Hardening.** A load test simulating 300 teams submitting at the same time in the last ten minutes. A crash test: kill a judge container mid-submission (and make the agent run out of memory) and check the submission is requeued, judged once, and the container comes back. A security review of every endpoint against section 2. A full practice contest with real people.
+9. **Practice archive.** Tags, publishing to the archive, search and filters, practice submissions and progress.
+10. **Hardening.** A load test simulating 300 teams submitting at the same time in the last ten minutes. A crash test: kill a judge container mid-submission (and make the agent run out of memory) and check the submission is requeued, judged once, and the container comes back. A security review of every endpoint against section 2. A full practice contest with real people.
 
 ## 19. Open questions
 
