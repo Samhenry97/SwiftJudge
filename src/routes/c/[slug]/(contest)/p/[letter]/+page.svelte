@@ -35,7 +35,8 @@
 		return {
 			state: s?.state ?? 'queued',
 			verdict: s?.verdict ?? null,
-			progress: feed.progress[submitted] ?? null
+			progress: feed.progress[submitted] ?? null,
+			connected: feed.connected
 		};
 	});
 

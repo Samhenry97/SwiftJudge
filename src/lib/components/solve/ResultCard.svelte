@@ -6,6 +6,8 @@
 		state: 'queued' | 'judging' | 'done';
 		verdict: string | null;
 		progress: JudgeProgress | null;
+		/** Whether the feed socket is open. While it isn't, the card polls like practice does. */
+		connected: boolean;
 	};
 </script>
 
@@ -14,8 +16,8 @@
 	 * The result of the submission you just sent: a bar that fills as the judge works, then the
 	 * verdict in plain words. The bar never shows how many tests there are.
 	 *
-	 * Practice pages poll `statusUrl`. Contest pages pass `live` from the feed socket and only ask
-	 * `statusUrl` once the verdict is in, for the detail line.
+	 * Practice pages poll `statusUrl`. Contest pages pass `live` from the feed socket for progress,
+	 * and poll slowly as a backstop, or at practice speed while the socket is down.
 	 */
 	import { onMount } from 'svelte';
 	import { fly } from 'svelte/transition';
@@ -53,9 +55,13 @@
 		const p = live?.progress ?? status?.progress;
 		if (p) lastProgress = p;
 	});
-	// Progress can beat the feed's own "judging" by a second.
+	// The further along of the feed and the last poll. Progress can beat the feed's own "judging"
+	// by a second.
+	const STAGES = ['queued', 'judging', 'done'] as const;
 	const stage = $derived.by(() => {
-		const s = live?.state ?? status?.state ?? 'queued';
+		const a = STAGES.indexOf(live?.state ?? 'queued');
+		const b = STAGES.indexOf(status?.state ?? 'queued');
+		const s = STAGES[Math.max(a, b)];
 		return s === 'queued' && progress ? 'judging' : s;
 	});
 	/** The verdict, once the owner may see it and the detail has loaded. */
@@ -79,15 +85,17 @@
 		}
 	}
 
-	// Practice: check every 400 ms while judging, less often while waiting for a judge.
+	// Practice, or a contest page whose feed socket is down: check every 400 ms while judging, less
+	// often while waiting for a judge. With the socket up, check every few seconds in case a
+	// message goes missing.
 	onMount(() => {
 		let stop = false;
 		let timer: ReturnType<typeof setTimeout>;
 		const tick = async () => {
 			await load();
 			if (stop || status?.state === 'done') return;
-			if (live) return;
-			timer = setTimeout(tick, status?.state === 'judging' ? 400 : 1000);
+			const wait = live?.connected ? 5000 : status?.state === 'judging' ? 400 : 1000;
+			timer = setTimeout(tick, wait);
 		};
 		tick();
 		return () => {

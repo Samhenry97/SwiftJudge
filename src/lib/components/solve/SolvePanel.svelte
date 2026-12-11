@@ -217,7 +217,9 @@
 			disabled={!!busy || !!runWait || !source.trim()}
 			title={picked >= 0 ? `Run on sample ${picked + 1}` : 'Run on your input'}
 		>
-			{busy === 'run' ? 'Running...' : 'Run'}
+			{#if busy === 'run'}Running...
+			{:else if runWait}Run again in {clock(runWait)}
+			{:else}Run{/if}
 		</button>
 		{#if samples.length}
 			<button
@@ -237,12 +239,6 @@
 			{:else}Submit{/if}
 		</button>
 	</div>
-	{#if runWait}
-		<p class="limited" role="status">Run limit reached. You can run again in {clock(runWait)}.</p>
-	{/if}
-	{#if submitWait}
-		<p class="limited" role="status">You've reached the submission limit for this problem.</p>
-	{/if}
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
 	{#if runError}<p class="error" role="alert">{runError}</p>{/if}
 
@@ -375,11 +371,6 @@
 	}
 	.solve {
 		--editor-height: clamp(22rem, 58dvh, 46rem);
-	}
-	.limited {
-		color: var(--sun);
-		font-size: 0.9rem;
-		margin: 0.5rem 0 0;
 	}
 	.input {
 		margin-top: 1.25rem;
