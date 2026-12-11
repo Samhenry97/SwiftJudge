@@ -38,7 +38,22 @@ export class JudgeSlot extends DurableObject<Env> {
 		return c;
 	}
 
+	/**
+	 * Set only by `pnpm dev` (scripts/dev-config.js): the judge image runs in local Docker, outside
+	 * this object, so there's no container to start or stop here.
+	 */
+	private get devAgent(): string | null {
+		return (this.env as unknown as { JUDGE_AGENT_URL?: string }).JUDGE_AGENT_URL || null;
+	}
+	private devUp = false;
+
+	private get running() {
+		return this.devAgent ? this.devUp : this.container.running;
+	}
+
 	private agent(path: string, init?: RequestInit) {
+		const dev = this.devAgent;
+		if (dev) return fetch(`${dev}${path}`, init);
 		return this.container.getTcpPort(PORT).fetch(`http://judge${path}`, init);
 	}
 
@@ -166,7 +181,7 @@ export class JudgeSlot extends DurableObject<Env> {
 
 	/** Takes a fleet seat and starts the container. False if the fleet is full or it won't start. */
 	private async ensureContainer(): Promise<boolean> {
-		if (this.container.running) {
+		if (this.running) {
 			await fleetStub(this.env).heartbeat(this.name, maxJudges(this.env));
 			return true;
 		}
@@ -180,26 +195,31 @@ export class JudgeSlot extends DurableObject<Env> {
 			console.warn('judge fleet is full', this.name);
 			return false;
 		}
-		const c = this.container;
-		const instance =
-			(this.env.JUDGE_INSTANCE as string) === 'custom'
-				? { vcpu: 1, memoryMib: 3072, diskMb: 6000 }
-				: (this.env.JUDGE_INSTANCE as 'standard-2');
-		c.start({ image: c.images.judge, instance, enableInternet: false });
-		this.ctx.waitUntil(
-			c
-				.monitor()
-				.catch((e: unknown) => console.error('judge container exited', this.name, e))
-				.finally(() => fleet.release(this.name))
-		);
-		await c.setInactivityTimeout(INACTIVITY_MS);
+		if (!this.devAgent) {
+			const c = this.container;
+			const instance =
+				(this.env.JUDGE_INSTANCE as string) === 'custom'
+					? { vcpu: 1, memoryMib: 3072, diskMb: 6000 }
+					: (this.env.JUDGE_INSTANCE as 'standard-2');
+			c.start({ image: c.images.judge, instance, enableInternet: false });
+			this.ctx.waitUntil(
+				c
+					.monitor()
+					.catch((e: unknown) => console.error('judge container exited', this.name, e))
+					.finally(() => fleet.release(this.name))
+			);
+			await c.setInactivityTimeout(INACTIVITY_MS);
+		}
 		this.ctx.storage.kv.put('lastWork', Date.now());
 		const until = Date.now() + START_TIMEOUT_MS;
 		while (Date.now() < until) {
 			try {
 				const r = await this.agent('/health', { signal: AbortSignal.timeout(1000) });
 				await r.body?.cancel();
-				if (r.ok) return true;
+				if (r.ok) {
+					this.devUp = true;
+					return true;
+				}
 			} catch {
 				// Not listening yet.
 			}
@@ -211,8 +231,9 @@ export class JudgeSlot extends DurableObject<Env> {
 	}
 
 	private async stopContainer(reason: string) {
+		this.devUp = false;
 		try {
-			if (this.container.running) await this.container.destroy(reason);
+			if (!this.devAgent && this.container.running) await this.container.destroy(reason);
 		} finally {
 			await fleetStub(this.env).release(this.name);
 		}
@@ -227,7 +248,7 @@ export class JudgeSlot extends DurableObject<Env> {
 	/** Every minute while the container runs: heartbeat, and stop it once idle long enough. */
 	async alarm() {
 		this.name ||= this.ctx.storage.kv.get<string>('name') ?? '';
-		if (!this.name || !this.container.running) {
+		if (!this.name || !this.running) {
 			if (this.name) await fleetStub(this.env).release(this.name);
 			return;
 		}

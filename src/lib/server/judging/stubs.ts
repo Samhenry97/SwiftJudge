@@ -19,10 +19,7 @@ export const maxJudges = (env: Env) => {
 	return Number.isInteger(n) && n >= 0 ? Math.min(n, 64) : 0;
 };
 
-/**
- * Tells a contest's room there's new work. Used as `enqueue` for createSubmission. `vite dev`
- * has no Durable Objects, so there it only logs.
- */
+/** Tells a contest's room there's new work. Used as `enqueue` for createSubmission. */
 export async function pokeRoom(env: Env, contestId: string | null) {
 	const room = contestId ?? PRACTICE_ROOM;
 	await roomStub(env, room).poke(room);

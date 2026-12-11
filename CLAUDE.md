@@ -7,7 +7,7 @@ A programming contest system at swiftjudge.com: problems, judging, live scoreboa
 - Step 1, the containers spike, is done. `spike/RESULTS.md` has the findings, and `spike/` holds the throwaway Worker, image and judge agent it used. Nothing from it is deployed.
 - Step 2, the app skeleton, is done and deployed to swiftjudge.com: sign-in (password, Google, GitHub), email confirmation and resets, sessions, roles, contest logins, staff, the activity log, profile pictures with an account menu, and light and dark mode. Google and GitHub sign-in are set up for both production and dev (PLAN.md section 20).
 - Steps 3 (problems and languages) and 4 (judging) are built and merged to main but not deployed. Migration 0003 is applied to the live D1. 0004 (judging) and 0005 (problem solutions, for the Test tab) may not be, so check with `wrangler d1 migrations list DB --remote`. Judging hasn't run in Cloudflare yet: the first deploy starts containers, so it waits for Sam.
-- `vite dev` can't run Durable Objects, so judging only works in a deployed build. Test the judge image in local Docker with `judge/test/smoke.mjs`.
+- `pnpm dev` runs the Durable Objects in a second Worker and judges with the judge image in local Docker (`scripts/dev.mjs`), so judging works in dev once the image is built. `judge/test/smoke.mjs` tests the image on its own.
 
 ## Stack
 

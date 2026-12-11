@@ -8,7 +8,7 @@
 		"#lib/*": "./src/lib/*"
 	},
 	"scripts": {
-		"dev": "vite dev",
+		"dev": "node scripts/dev.mjs",
 		"build": "wrangler types --check && vite build && node scripts/worker-exports.js",
 		"preview": "wrangler dev --port 4174",
 		"prepare": "svelte-kit sync || echo ''",
