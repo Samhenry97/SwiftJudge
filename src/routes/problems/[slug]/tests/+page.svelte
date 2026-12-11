@@ -32,6 +32,13 @@
 <p class="dim">
 	Tests run in this order, and every test runs on every submission. Samples come first and show on
 	the problem page.
+	{#if data.kind === 'interactive'}
+		The interactor gets each test's input and answer files as its first two arguments. To show a
+		sample's exchange on the problem page, upload a zip with a <span class="mono">
+			.interaction
+		</span>
+		file next to its <span class="mono">.in</span> and <span class="mono">.ans</span>.
+	{/if}
 </p>
 
 {#if data.tests.length}
@@ -44,7 +51,15 @@
 				{#each data.tests as t, i (t.ord)}
 					<tr>
 						<td class="num">{t.ord}</td>
-						<td class="mono">{t.name}</td>
+						<td>
+							<span class="mono">{t.name}</span>
+							{#if t.hasInteraction}<br /><a
+									class="dim"
+									href={testUrl(data.problem.slug, v, t.ord, 'interaction')}
+								>
+									Interaction
+								</a>{/if}
+						</td>
 						<td>
 							<form method="POST" action="?/sample" use:enhance={keep}>
 								<input type="hidden" name="ord" value={t.ord} />

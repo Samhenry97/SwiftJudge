@@ -44,6 +44,8 @@ export type ParsedPackage = {
 		isSample: boolean;
 		input: PackageFile['bytes'];
 		answer: PackageFile['bytes'];
+		/** Interactive samples: the exchange to show teams. */
+		interaction?: PackageFile['bytes'];
 	}[];
 	files: {
 		name: string;
@@ -242,16 +244,20 @@ export function parsePackage(
 				warnings.push(`Skipped ${inName}, which has no .ans file.`);
 				continue;
 			}
+			const interaction = interactive ? files.get(base + '.interaction') : undefined;
 			tests.push({
 				name: base.slice(5),
 				isSample: group === 'sample',
 				input: files.get(inName)!,
-				answer
+				answer,
+				...(interaction ? { interaction } : {})
 			});
 		}
 	}
 	if (interactive && !tests.length && names.some((n) => n.endsWith('.interaction'))) {
-		warnings.push('Sample .interaction files are not imported yet.');
+		warnings.push(
+			'Found .interaction files with no .in and .ans next to them. Each sample needs both.'
+		);
 	}
 	if (!tests.length) warnings.push('No tests found.');
 
@@ -320,7 +326,13 @@ export type ExportInput = {
 		comparison: { lenientWhitespace: boolean; floatAbs: number | null; floatRel: number | null };
 	};
 	programs: ProblemPrograms;
-	tests: { name: string; isSample: boolean; inputHash: string; answerHash: string }[];
+	tests: {
+		name: string;
+		isSample: boolean;
+		inputHash: string;
+		answerHash: string;
+		interactionHash?: string | null;
+	}[];
 	files: { name: string; kind: 'image' | 'attachment'; hash: string }[];
 	solutions?: { name: string; expected: string; sourceHash: string }[];
 };
@@ -366,6 +378,7 @@ export async function buildPackage(
 		used.add(name);
 		zip[`data/${name}.in`] = await read(t.inputHash);
 		zip[`data/${name}.ans`] = await read(t.answerHash);
+		if (t.interactionHash) zip[`data/${name}.interaction`] = await read(t.interactionHash);
 	}
 	const prog = p.programs.interactor ?? p.programs.checker;
 	if (prog) {

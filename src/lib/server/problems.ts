@@ -310,6 +310,7 @@ export type NewTest = {
 	answerHash: string;
 	inputSize: number;
 	answerSize: number;
+	interactionHash?: string | null;
 };
 export type NewFile = {
 	name: string;
@@ -428,7 +429,8 @@ export const testToNew = (t: ProblemTest): NewTest => ({
 	inputHash: t.inputHash,
 	answerHash: t.answerHash,
 	inputSize: t.inputSize,
-	answerSize: t.answerSize
+	answerSize: t.answerSize,
+	interactionHash: t.interactionHash
 });
 
 /** Samples first, keeping order otherwise, as the judge and the problem page expect. */

@@ -351,7 +351,12 @@ export const problemTests = sqliteTable(
 		inputHash: text().notNull(),
 		answerHash: text().notNull(),
 		inputSize: integer().notNull(),
-		answerSize: integer().notNull()
+		answerSize: integer().notNull(),
+		/**
+		 * Interactive samples only: the exchange to show on the problem page, as a Kattis
+		 * `.interaction` file (`<` lines from the interactor, `>` lines from the submission).
+		 */
+		interactionHash: text()
 	},
 	(t) => [primaryKey({ columns: [t.problemId, t.version, t.ord] })]
 );
