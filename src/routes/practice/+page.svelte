@@ -126,8 +126,10 @@
 					{#each data.problems as p (p.id)}
 						<tr>
 							<td><a href="/practice/{p.slug}">{p.title}</a></td>
-							{#if data.showTags}<td class="tags">
-									{#each p.tags as t (t)}<span class="tag">{t}</span>{/each}
+							{#if data.showTags}<td>
+									<span class="tags">
+										{#each p.tags as t (t)}<span class="tag">{t}</span>{/each}
+									</span>
 								</td>{/if}
 							<td>{KIND[p.kind]}</td>
 							<td class="num">{p.difficulty ?? ''}</td>
@@ -163,8 +165,12 @@
 		gap: 0.5rem;
 		margin: 1rem 0;
 	}
+	.filters select {
+		width: auto;
+	}
 	.q {
-		flex: 1 1 16rem;
+		flex: 1 1 100%;
+		width: auto;
 	}
 	.tags {
 		display: flex;

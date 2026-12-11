@@ -77,6 +77,8 @@
 				<li>
 					<span class="dim when">{formatTime(q.createdAt)}</span>
 					<div class="io">
+						<span class="label">You sent</span>
+						<span class="label">It printed</span>
 						<pre>{q.input}{#if q.inputCut}<span class="dim">…</span>{/if}</pre>
 						<pre>{q.output || '(nothing)'}{#if q.outputCut}<span class="dim">…</span>{/if}</pre>
 					</div>
@@ -104,16 +106,21 @@
 		display: grid;
 		gap: 0.75rem;
 	}
+	.label {
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: var(--text-dim);
+	}
 	.when {
 		font-size: 0.8rem;
 	}
 	.io {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
-		gap: 0.5rem;
+		column-gap: 0.5rem;
 	}
 	pre {
-		margin: 0.2rem 0 0;
+		margin: 0.1rem 0 0;
 		padding: 0.4rem 0.6rem;
 		background: var(--surface-sunk);
 		border-radius: var(--radius);
