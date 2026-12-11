@@ -43,6 +43,20 @@
       "when": 1796965230132,
       "tag": "0005_solutions",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797001438568,
+      "tag": "0006_testbox_and_archive",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797001438960,
+      "tag": "0007_problem_search",
+      "breakpoints": true
     }
   ]
 }
