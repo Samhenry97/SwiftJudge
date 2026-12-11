@@ -9,7 +9,7 @@
  * The practice room also runs staff test runs (testruns.ts). Those live only in this object's
  * storage and R2, never in D1, and are deleted after an hour.
  *
- * Live updates to browsers (the board, verdicts) join this room in steps 5 and 6.
+ * Live updates to browsers (the board, verdicts) join this room in steps 7 and 8.
  */
 import { DurableObject } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';

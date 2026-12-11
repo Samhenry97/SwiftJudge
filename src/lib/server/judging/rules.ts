@@ -68,7 +68,7 @@ export function parseSlotName(name: string): { room: string; lane: Lane; index: 
 	return { room: m[1], lane: m[2] as Lane, index: Number(m[3]) };
 }
 
-/** A contest's start and end, when it has them. Pauses arrive with the clock in step 5. */
+/** A contest's start and end, when it has them. Pauses arrive with the clock in step 7. */
 export function contestWindow(c: { startsAt: number | null; durationMs: number | null }) {
 	if (c.startsAt === null) return { startsAt: null, endsAt: null };
 	return {

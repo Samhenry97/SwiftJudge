@@ -268,12 +268,15 @@ Tags can give away the solution, so each contest has a **show tags to teams** se
 A public problem list where anyone with a site account can solve problems outside any contest.
 
 - **Search and filters:** search titles and statement text (D1 full-text search), filter by tag, difficulty, kind and source contest, and filter by solved, attempted or not tried. Sort by title, difficulty, number of solvers or newest.
-- **Tags in the archive** are hidden behind a "Show tags" switch that each user can turn on, so nobody gets spoiled by accident.
+- **Tags in the archive** are hidden behind a "Show tags" switch that each user can turn on, so nobody gets spoiled by accident. It's saved on the account (`accounts.show_tags`), or in a cookie for visitors who aren't signed in.
+- **Anyone can browse** the list and statements. Running and submitting need a site account, and contest logins can't use practice.
 - **What appears:** only problems an admin has published to the archive. Each archived problem pins a version, like a contest does. A problem used in a contest that hasn't ended stays out of the archive until the contest is over, even if it's published, so nothing leaks early.
 - **Practice submissions** go through the same judging as contest submissions, in the box lane with sample runs, behind official contest submissions. Judges start on demand and stop when idle, like permanent open contests. Practice verdicts are always automatic, and anything a contest would hold shows its automatic verdict.
 - **Progress:** each user sees which problems they've solved, their attempts, and their past submissions. Each problem shows how many people solved it. There's no board, streak or ranking.
 - **Sample runs, custom input and test box queries** work the same as in contests. Rate limits apply per user.
 - Practice submissions aren't part of any contest, so they never appear on a board or in a contest's audit log.
+- **Where it lives:** `/practice` lists problems, `/practice/<slug>` is the problem page with the editor, and `/practice/submissions` lists your own. Practice jobs go through a room DO named `practice`, which uses the site's default settings.
+- **Search** uses the `problem_search` FTS5 table, kept in step with a problem's archive version when an admin publishes it or changes its visibility.
 
 ## 7. Interactive problems
 
@@ -282,7 +285,9 @@ A public problem list where anyone with a site account can solve problems outsid
 - The interactor and the solution run in two separate isolate boxes, joined by pipes both ways.
 - The interactor's exit code gives the verdict. It can also write a judge-only message.
 - Wall-time limit on the pair, plus an idle limit, so a solution that forgets to flush gets a clear "Idle limit: did you flush?" message instead of a vague TLE.
-- A capped transcript of the exchange is saved for judges.
+- A capped transcript of the exchange is saved for judges, for failing tests only, next to where a standard problem keeps its output.
+- The judge agent runs both boxes and relays the pipes itself, so it can record the transcript, count output and notice when both sides go quiet. The idle limit is the time limit plus a second, and at least two seconds. An idle stop counts as TLE, whatever the interactor says after it.
+- Samples can come with a `.interaction` file (Kattis format: `<` lines are what the interactor sends, `>` lines are what the solution sends). The problem page shows it in place of sample input and output. Import and export keep it.
 
 ### 7.2 Test box
 
@@ -291,6 +296,8 @@ A public problem list where anyone with a site account can solve problems outsid
 - Every query and answer is logged, so judges can see how a team worked it out. This log is separate from the audit log.
 - Per-contest and per-problem settings: query cap, rate limit, and whether queries add penalty time.
 - Teams solve it with a normal submission, judged against hidden tests.
+- Queries are stored in `testbox_queries`, with the input and output in R2 under `testbox/<id>/`. Judges see them on the contest's **Test box queries** tab, filtered by problem or team. The tab only shows when the contest has a test box problem.
+- The penalty for queries (`testbox.queryPenaltyMinutes`) is a setting now, and scoring uses it in step 7.
 
 ## 8. Team experience
 
@@ -300,7 +307,7 @@ A public problem list where anyone with a site account can solve problems outsid
   - If the input still matches a sample, the result shows the expected output with a diff.
   - Edited input is custom input. Only their output shows.
   - Every run shows stdout, stderr, time and memory.
-  - Nothing about sample runs is stored beyond rate limit counts.
+  - Nothing about sample runs is stored beyond rate limit counts. A run job (sample run, custom input or test box query) lives only in the room DO's memory, under the key `x:<id>`, in the box lane. The Worker request waits up to two minutes for the answer. If the DO restarts, the run is lost and the page asks you to try again.
 - **Submissions:** live verdict updates over the WebSocket, per-test results for samples only, compiler output on Compile Error, and judge notes on overrides.
 - **Clarifications:** ask about a problem or the contest in general. Answers go to the asking team or to everyone. Answers sent to everyone never show who asked. Judges have canned answers ("Read the problem statement.", "No comment.").
 - **Announcements** from judges show as a banner and stay in a list.
@@ -379,7 +386,7 @@ Points per problem and the sample tie-breaker are optional settings. Partial sco
 
 ## 13. Rate limits
 
-Per team, counted in the contest DO, with contest settings for each:
+Per team, counted in the contest DO, with contest settings for each. In practice the limits are per account and counted in the `practice` room:
 
 - Official submissions (for example 1 per 30 seconds per problem)
 - Sample runs (for example 10 per minute)
@@ -401,7 +408,7 @@ IDs are random (ULIDs). Times are UTC milliseconds.
 
 | Table | Key columns |
 |---|---|
-| `accounts` | id, username, display_name, email, email_verified_at, password_hash (optional), is_admin, avatar_key, avatar_provider (google, github, upload or none) |
+| `accounts` | id, username, display_name, email, email_verified_at, password_hash (optional), is_admin, avatar_key, avatar_provider (google, github, upload or none), show_tags |
 | `account_identities` | account_id, provider (google or github), provider_user_id, picture (the provider's picture URL) |
 | `contest_logins` | id, contest_id, role (contest admin, judge, runner or team), username (unique per contest), password_hash, created_by, disabled_at |
 | `email_tokens` | token_hash, account_id, purpose (confirm or reset), expires_at |
@@ -420,14 +427,14 @@ IDs are random (ULIDs). Times are UTC milliseconds.
 | `problem_search` | FTS5 table over archived problems' titles and statement text |
 | `tags` | id, slug, name |
 | `problem_tags` | problem_id, tag_id |
-| `problem_tests` | problem_id, version, ord, name, is_sample, input_hash, answer_hash, input_size, answer_size |
+| `problem_tests` | problem_id, version, ord, name, is_sample, input_hash, answer_hash, input_size, answer_size, interaction_hash (sample transcript for interactive problems) |
 | `contest_problems` | contest_id, problem_id, version, letter, color, divisions (JSON) |
 | `submissions` | id, contest_id and team_id (both null for practice), account_id (practice only), problem_id, version, language_id, source_hash, contest_time_ms, after_contest, state (queued, judging or done), verdict, published, time_ms, memory_kb, compile_output, judge_message, note, lease_token, lease_expires_at, attempts, claimed_by, claim_expires_at, row_version |
 | `test_results` | submission_id, ord, verdict, time_ms, wall_ms, memory_kb, exit_code, signal, slower_time_ms (near-limit rerun), skipped, message, stderr, output_key |
 | `verdict_changes` | submission_id, contest_id, from and to verdict, from and to published, reason (judged, rejudge, confirm or override), by account or login, rejudge_id, note, at |
 | `rejudges` | id, contest_id, scope, problem_id or submission_id, preview, state (running, ready, applied or discarded), total, done, created_by |
 | `rejudge_items` | rejudge_id, submission_id, version, state, lease, attempts, old_verdict, new_verdict, result (JSON), applied_at |
-| `testbox_queries` | id, contest_id, team_id or account_id (practice), problem_id, input_key, output_key, at |
+| `testbox_queries` | id, contest_id and team_id (both null for practice), account_id (practice only), problem_id, version, input_bytes, output_bytes, verdict, time_ms, contest_time_ms, created_at. Input and output are in R2 under `testbox/<id>/` |
 | `clarifications` | id, contest_id, team_id, problem_id, question, answer, public, answered_by |
 | `announcements` | id, contest_id, body, at |
 | `balloons` | id, contest_id, team_id, problem_id, first_solve, claimed_by, delivered_at, revoked |
@@ -487,12 +494,12 @@ What it got wrong, and what we do instead:
 1. **Spike: judging in Containers.** Done on 2026-12-10, see `spike/RESULTS.md`. isolate works, every limit holds, and CPU timing is steady enough.
 2. **Skeleton.** Done on 2026-12-10 and deployed to swiftjudge.com. SvelteKit app, D1 schema and migrations, Google, GitHub and password sign-in with email confirmation, contest logins with username patterns, sessions, roles, the activity log, the design tokens with light and dark mode, and the layout.
 3. **Problems and languages.** Built on 2026-12-10, not yet deployed or tried in a browser. Problem editor, versions, tests in R2, statement rendering with math, package import and export, language profiles.
-4. **Judging.** Built on 2026-12-10. Staff test runs and kept solutions on the problem's Test tab added on 2026-12-11. The judge image passes its smoke test in local Docker (all 8 languages and every verdict), but nothing has run in Cloudflare containers yet. The board preview for rejudges waits for scoring in step 5. Contest DO queue, `JudgeSlot` pool, judge agent, comparison, verdicts, auto or hold, audit log, judge queue with claims, diff view.
-5. **Live contest.** Scoring, both boards, freeze, divisions, masking, audience link, projector mode, clock controls.
-6. **Team side.** Submit, live verdicts, sample runs and custom input, clarifications, announcements, rate limits.
-7. **Interactive and test box problems.**
-8. **Contest day extras.** Problemset and login sheet PDFs, balloons and runners, rejudge with preview, reveal, exports.
-9. **Practice archive.** Tags, publishing to the archive, search and filters, practice submissions and progress.
+4. **Judging.** Built on 2026-12-10. Staff test runs and kept solutions on the problem's Test tab added on 2026-12-11. The judge image passes its smoke test in local Docker (all 8 languages and every verdict), but nothing has run in Cloudflare containers yet. The board preview for rejudges waits for scoring in step 7. Contest DO queue, `JudgeSlot` pool, judge agent, comparison, verdicts, auto or hold, audit log, judge queue with claims, diff view.
+5. **Interactive and test box problems.** Built on 2026-12-11, not yet deployed. The judge agent runs interactors with transcripts and an idle limit, and runs sample runs, custom input and test box queries. The judge image passes its smoke test in local Docker. Judges see transcripts and the test box query log. Contest teams get the query form with the team side in step 8.
+6. **Practice archive.** Built on 2026-12-11, not yet deployed. Search and filters, the show tags switch, the problem page with CodeMirror, sample runs, custom input, test box queries, submissions and progress. Problems in a contest that hasn't ended stay hidden.
+7. **Live contest.** Scoring, both boards, freeze, divisions, masking, audience link, projector mode, clock controls.
+8. **Team side.** Submit, live verdicts, sample runs and custom input, clarifications, announcements, rate limits. Reuse the practice problem page's editor, sample runs and test box panel.
+9. **Contest day extras.** Problemset and login sheet PDFs, balloons and runners, rejudge with preview, reveal, exports.
 10. **Hardening.** A load test simulating 300 teams submitting at the same time in the last ten minutes. A crash test: kill a judge container mid-submission (and make the agent run out of memory) and check the submission is requeued, judged once, and the container comes back. A security review of every endpoint against section 2. A full practice contest with real people.
 
 ## 19. Open questions
@@ -506,7 +513,8 @@ What it got wrong, and what we do instead:
 ## 20. Decided defaults
 
 - Team logins are shared by the team and work on several devices.
-- Code editor: CodeMirror 6.
+- Code editor: CodeMirror 6, loaded only on pages that need it. Code you type is kept in the browser's local storage per problem and language.
+- Dev runs Durable Objects: `pnpm dev` starts a second `wrangler dev` for the DO classes on port 8788, which Vite's platform proxy binds to by `script_name`. Containers don't run under `wrangler dev`, so in dev `JudgeSlot` talks to the judge image in local Docker (`sj-judge-dev`, port 18080) through `JUDGE_AGENT_URL`, with one judge. `LOCAL=1 pnpm dev` uses local D1, R2 and email instead of the live ones, and `scripts/seed-local.mjs` fills them with a few practice problems.
 - Judge agent: Go.
 - Languages: open-contest's seven plus Kotlin.
 - SvelteKit 3 with `@sveltejs/adapter-cloudflare` 8, which keeps `wrangler.jsonc` and remote bindings in dev. Adapter 10 moves to `cloudflare.config.ts` and release-candidate Cloudflare packages, so it waits until those settle. Imports use `#lib/...` with file extensions.

@@ -1,5 +1,5 @@
 /**
- * Creating official submissions. The team submit page arrives in step 6. Everything a team sends
+ * Creating official submissions. The team submit page arrives in step 8. Everything a team sends
  * is checked here against the database: the browser only says which problem, which language and
  * what source.
  */
