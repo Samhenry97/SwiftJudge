@@ -22,7 +22,7 @@ import {
 } from './judging/runs.ts';
 import { PRACTICE_ROOM } from './judging/rules.ts';
 import { roomStub } from './judging/stubs.ts';
-import { logQuery, queriesLeft, queryCount, recentQueries } from './judging/testbox.ts';
+import { logQuery, queriesLeft, queryCount, recentQueries, type Asker } from './judging/testbox.ts';
 import type { RunResponse } from './judging/protocol.ts';
 
 /** Samples bigger than this show as a download link, not inline. */
@@ -30,6 +30,22 @@ const SAMPLE_SHOW_BYTES = 16 * 1024;
 
 export type PracticeProblem = NonNullable<Awaited<ReturnType<typeof archivedProblem>>> & {
 	settings: Settings;
+};
+
+/** A problem version someone is solving, in practice or a contest, with its settings. */
+export type SolveTarget = Pick<PracticeProblem, 'problem' | 'version' | 'settings'>;
+
+/**
+ * Where runs go and who they count against. `who` keys the rate limits: an account in practice,
+ * a team in a contest. Both come from the session.
+ */
+export type RunPlace = {
+	room: string;
+	who: string;
+	asker: Asker;
+	languages: { id: string }[];
+	/** Contest time now, logged with test box queries for their penalty. */
+	contestTimeMs?: number | null;
 };
 
 export async function loadPracticeProblem(db: Db, slug: string): Promise<PracticeProblem | null> {
@@ -51,7 +67,7 @@ export type Sample = {
 };
 
 /** The problem's samples with their text, for the page and for matching edited input. */
-export async function loadSamples(db: Db, p: PracticeProblem): Promise<Sample[]> {
+export async function loadSamples(db: Db, p: SolveTarget): Promise<Sample[]> {
 	const rows = await db
 		.select()
 		.from(problemTests)
@@ -166,6 +182,18 @@ export type RunView = {
 const normal = (s: string) => s.replace(/\r\n/g, '\n');
 
 /**
+ * What a run's message may tell the person who ran it. A Judging Error's detail is ours, and
+ * messages from an interactor or custom checker are for judges (PLAN.md section 7.1), apart from
+ * the agent's own idle-limit hint. The agent's own messages about exit codes and comparing
+ * output get through.
+ */
+export function messageForTeam(verdict: string, message: string, judgeProgram: boolean): string {
+	if (verdict === 'JE') return 'Something went wrong on our side. Try again in a minute.';
+	if (!judgeProgram) return message;
+	return message.startsWith('Idle limit') ? message : '';
+}
+
+/**
  * A sample run or custom input. Input that still matches a sample runs as that sample, so the
  * result shows the expected output (PLAN.md section 8).
  */
@@ -174,10 +202,35 @@ export async function practiceRun(
 	env: Env,
 	p: PracticeProblem,
 	accountId: string,
-	o: { languageId: string; source: string; input: string | null; sample: number | null }
+	o: RunInput
 ): Promise<RunOutcome & { view?: RunView }> {
-	const langs = await practiceLanguages(db, p.settings);
-	if (!langs.some((l) => l.id === o.languageId)) return runError('Pick a language first.');
+	return solveRun(db, env, p, await practicePlace(db, p, accountId), o);
+}
+
+const practicePlace = async (db: Db, p: SolveTarget, accountId: string): Promise<RunPlace> => ({
+	room: PRACTICE_ROOM,
+	who: accountId,
+	asker: { accountId },
+	languages: await practiceLanguages(db, p.settings)
+});
+
+export type RunInput = {
+	languageId: string;
+	source: string;
+	input: string | null;
+	sample: number | null;
+};
+
+/** A sample run or custom input, in practice or a contest. */
+export async function solveRun(
+	db: Db,
+	env: Env,
+	p: SolveTarget,
+	place: RunPlace,
+	o: RunInput
+): Promise<RunOutcome & { view?: RunView }> {
+	if (!place.languages.some((l) => l.id === o.languageId))
+		return runError('Pick a language first.');
 	if (!o.source.trim()) return runError('Write or upload some code first.');
 	if (new TextEncoder().encode(o.source).byteLength > p.settings.rateLimits.sourceKb * 1024) {
 		return runError(`Source files can be at most ${p.settings.rateLimits.sourceKb} KB.`);
@@ -207,18 +260,20 @@ export async function practiceRun(
 		mode
 	});
 	if ('error' in job) return runError(job.error);
-	const out = await roomStub(env, PRACTICE_ROOM).run(PRACTICE_ROOM, job, accountId, {
+	const out = await roomStub(env, place.room).run(place.room, job, place.who, {
 		kind: 'sample',
 		...p.settings.rateLimits.sampleRuns
 	});
 	if (!out.ok) return out;
 	if (out.response.error) return runError(`The judge couldn't run this: ${out.response.error}`);
+	const judgeProgram = p.version.kind === 'interactive' || !!p.version.programs?.checker;
 	const view: RunView = {
 		compile: out.response.compile,
 		results: out.response.results.map((r, i) => {
 			const s = chosen[i];
 			return {
 				...r,
+				message: messageForTeam(r.verdict, r.message ?? '', judgeProgram),
 				label: s ? `Sample ${samples.indexOf(s) + 1}` : 'Your input',
 				input: s ? s.input : normal(o.input ?? ''),
 				expected: s ? s.answer : null
@@ -236,9 +291,20 @@ export async function practiceQuery(
 	accountId: string,
 	input: string
 ): Promise<RunOutcome> {
+	return solveQuery(db, env, p, await practicePlace(db, p, accountId), input);
+}
+
+/** A test box query in practice or a contest. */
+export async function solveQuery(
+	db: Db,
+	env: Env,
+	p: SolveTarget,
+	place: RunPlace,
+	input: string
+): Promise<RunOutcome> {
 	const tooBig = checkRunInput(input);
 	if (tooBig) return runError(tooBig);
-	const who = { accountId };
+	const who = place.asker;
 	const left = queriesLeft(p.settings.testbox.queryCap, await queryCount(db, who, p.problem.id));
 	if (left === 0) return runError("You've used all your queries for this problem.");
 	const job = await buildRun(db, {
@@ -248,7 +314,7 @@ export async function practiceQuery(
 		mode: { kind: 'testbox', input: normal(input) }
 	});
 	if ('error' in job) return runError(job.error);
-	const out = await roomStub(env, PRACTICE_ROOM).run(PRACTICE_ROOM, job, accountId, {
+	const out = await roomStub(env, place.room).run(place.room, job, place.who, {
 		kind: 'testbox',
 		...p.settings.rateLimits.testboxQueries
 	});
@@ -262,7 +328,8 @@ export async function practiceQuery(
 		problemId: p.problem.id,
 		version: p.version.version,
 		input: normal(input),
-		result: r
+		result: r,
+		contestTimeMs: place.contestTimeMs
 	});
 	return out;
 }

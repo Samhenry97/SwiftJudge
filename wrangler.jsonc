@@ -28,8 +28,10 @@
 	// Remote in dev too, so confirmation links really arrive.
 	"send_email": [{ "name": "EMAIL", "remote": true }],
 	// Password sign-ins, per IP and per username. Cloudflare only allows 10 or 60 second periods.
+	// A school lab signs every team in from one address in the same few minutes, so the IP limit
+	// is high. The username limit is what protects three-word passwords (about 170 million).
 	"ratelimits": [
-		{ "name": "SIGNIN_IP_LIMIT", "namespace_id": "2101", "simple": { "limit": 20, "period": 60 } },
+		{ "name": "SIGNIN_IP_LIMIT", "namespace_id": "2101", "simple": { "limit": 300, "period": 60 } },
 		{ "name": "SIGNIN_USER_LIMIT", "namespace_id": "2102", "simple": { "limit": 8, "period": 60 } },
 		// Emails sent (sign-up, resend, reset), per IP.
 		{ "name": "EMAIL_LIMIT", "namespace_id": "2103", "simple": { "limit": 5, "period": 60 } }
@@ -65,9 +67,10 @@
 		"ADMIN_EMAILS": "smlhnry@gmail.com",
 		// Most judge containers running at once, across every contest. 1 while judging is new.
 		"MAX_JUDGES": "1",
-		// "standard-2" (1 vCPU, 6 GiB) works. "custom" asks for 1 vCPU, 3 GiB and 6 GB disk, which
-		// costs about half as much if Cloudflare accepts it (PLAN.md section 19).
-		"JUDGE_INSTANCE": "standard-2"
+		// "custom" is 1 vCPU, 3 GiB and 6 GB disk, about half the memory cost of "standard-2" (1 vCPU,
+		// 6 GiB). Cloudflare documents custom sizes for this scheduling policy. If one ever fails to
+		// start, that slot uses standard-2 for an hour (src/lib/server/durable/slot.ts).
+		"JUDGE_INSTANCE": "custom"
 	}
 	// Secrets (`wrangler secret put`, or .dev.vars in dev):
 	//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET

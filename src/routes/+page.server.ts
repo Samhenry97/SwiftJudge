@@ -9,5 +9,5 @@ export const load: PageServerLoad = async ({ locals }) => {
 		openContests(locals.db),
 		v?.kind === 'account' ? myContests(locals.db, v.account.id) : []
 	]);
-	return { open, mine };
+	return { open, mine, now: Date.now() };
 };

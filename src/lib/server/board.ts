@@ -3,28 +3,59 @@
  * sends each socket only what its viewer may see: staff get both boards with real names, teams
  * and the audience get the public board, masked when masking is on.
  */
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { Db } from './db/index.ts';
 import {
+	announcements,
+	clarifications,
 	contestProblems,
 	contests,
 	divisions,
 	problemVersions,
 	submissions,
+	problemTests,
 	teams,
-	testboxQueries
+	testboxQueries,
+	testResults
 } from './db/schema.ts';
 import { loadPauses } from './clock.ts';
 import { score, type ScoreTeam } from './scoring.ts';
 import { resolveSettings, SYSTEM_DEFAULTS, type Settings } from '../settings.ts';
 import { clockState, type ClockInput } from '../clock.ts';
-import type { Board, LiveMessage } from '../board.ts';
+import {
+	asTeamSees,
+	type Board,
+	type FeedAnnouncement,
+	type FeedClarification,
+	type FeedMessage,
+	type FeedSubmission,
+	type LiveMessage
+} from '../board.ts';
 
-/** Who a socket or page belongs to. Decided on the server from the session or audience token. */
+/**
+ * Who a socket or page belongs to. Decided on the server from the session or audience token.
+ * `feed` views are team pages that don't show the board: they get a `FeedMessage` instead.
+ */
 export type View =
-	| { kind: 'staff' }
-	| { kind: 'team'; teamId: string }
-	| { kind: 'public'; divisionId: string | null };
+	| { kind: 'staff'; feed?: boolean }
+	| { kind: 'team'; teamId: string; feed?: boolean }
+	| { kind: 'public'; divisionId: string | null; feed?: boolean };
+
+/** How many of its own submissions a team's feed carries, newest first. */
+const FEED_SUBMISSIONS = 200;
+/** How many announcements and clarifications feeds carry, newest first. */
+const FEED_NOTICES = 100;
+
+type ClarificationRow = {
+	id: string;
+	teamId: string;
+	problemId: string | null;
+	question: string;
+	answer: string | null;
+	public: boolean;
+	createdAt: number;
+	answeredAt: number | null;
+};
 
 export type BoardState = {
 	clock: ClockInput;
@@ -34,6 +65,11 @@ export type BoardState = {
 	judge: Board;
 	public: Board;
 	teamNames: Map<string, string>;
+	extensions: Map<string, number>;
+	/** Each team's submissions, newest first, for its feed. */
+	teamSubmissions: Map<string, FeedSubmission[]>;
+	clarifications: ClarificationRow[];
+	announcements: FeedAnnouncement[];
 };
 
 type TeamRow = {
@@ -111,71 +147,116 @@ export async function ensureAliases(db: Db, contestId: string) {
 	return fresh.size;
 }
 
+/** Contest submissions that passed every sample test, for the sample tie-breaker. */
+async function sampleResults(db: Db, contestId: string): Promise<Set<string>> {
+	const rows = await db
+		.select({
+			id: testResults.submissionId,
+			ok: sql<number>`min(${testResults.verdict} = 'AC')`
+		})
+		.from(testResults)
+		.innerJoin(submissions, eq(submissions.id, testResults.submissionId))
+		.innerJoin(
+			problemTests,
+			and(
+				eq(problemTests.problemId, submissions.problemId),
+				eq(problemTests.version, submissions.version),
+				eq(problemTests.ord, testResults.ord)
+			)
+		)
+		.where(and(eq(submissions.contestId, contestId), eq(problemTests.isSample, true)))
+		.groupBy(testResults.submissionId);
+	return new Set(rows.filter((r) => Number(r.ok) === 1).map((r) => r.id));
+}
+
 /** Everything the boards need, read from D1. */
 export async function buildBoards(db: Db, contestId: string): Promise<BoardState | null> {
 	const [c] = await db.select().from(contests).where(eq(contests.id, contestId));
 	if (!c) return null;
 	const settings = resolveSettings(SYSTEM_DEFAULTS, c.settings, null);
 	if (settings.maskNames) await ensureAliases(db, contestId);
-	const [pauses, teamList, divs, probs, subs, queries] = await Promise.all([
-		loadPauses(db, contestId),
-		db
-			.select({
-				id: teams.id,
-				name: teams.name,
-				affiliation: teams.affiliation,
-				alias: teams.alias,
-				divisionId: teams.divisionId
-			})
-			.from(teams)
-			.where(eq(teams.contestId, contestId)),
-		db
-			.select({ id: divisions.id, name: divisions.name })
-			.from(divisions)
-			.where(eq(divisions.contestId, contestId))
-			.orderBy(divisions.name),
-		db
-			.select({
-				id: contestProblems.problemId,
-				letter: contestProblems.letter,
-				color: contestProblems.color,
-				divisions: contestProblems.divisions,
-				settings: problemVersions.settings
-			})
-			.from(contestProblems)
-			.innerJoin(
-				problemVersions,
-				and(
-					eq(problemVersions.problemId, contestProblems.problemId),
-					eq(problemVersions.version, contestProblems.version)
+	const [pauses, teamList, divs, probs, subs, samplesOk, queries, clars, notices] =
+		await Promise.all([
+			loadPauses(db, contestId),
+			db
+				.select({
+					id: teams.id,
+					name: teams.name,
+					affiliation: teams.affiliation,
+					alias: teams.alias,
+					divisionId: teams.divisionId,
+					extensionMs: teams.extensionMs
+				})
+				.from(teams)
+				.where(eq(teams.contestId, contestId)),
+			db
+				.select({ id: divisions.id, name: divisions.name })
+				.from(divisions)
+				.where(eq(divisions.contestId, contestId))
+				.orderBy(divisions.name),
+			db
+				.select({
+					id: contestProblems.problemId,
+					letter: contestProblems.letter,
+					color: contestProblems.color,
+					divisions: contestProblems.divisions,
+					settings: problemVersions.settings
+				})
+				.from(contestProblems)
+				.innerJoin(
+					problemVersions,
+					and(
+						eq(problemVersions.problemId, contestProblems.problemId),
+						eq(problemVersions.version, contestProblems.version)
+					)
 				)
-			)
-			.where(eq(contestProblems.contestId, contestId))
-			.orderBy(contestProblems.letter),
-		db
-			.select({
-				id: submissions.id,
-				teamId: submissions.teamId,
-				problemId: submissions.problemId,
-				state: submissions.state,
-				verdict: submissions.verdict,
-				published: submissions.published,
-				contestTimeMs: submissions.contestTimeMs,
-				afterContest: submissions.afterContest,
-				createdAt: submissions.createdAt
-			})
-			.from(submissions)
-			.where(eq(submissions.contestId, contestId)),
-		db
-			.select({
-				teamId: testboxQueries.teamId,
-				problemId: testboxQueries.problemId,
-				contestTimeMs: testboxQueries.contestTimeMs,
-				createdAt: testboxQueries.createdAt
-			})
-			.from(testboxQueries)
-			.where(eq(testboxQueries.contestId, contestId))
-	]);
+				.where(eq(contestProblems.contestId, contestId))
+				.orderBy(contestProblems.letter),
+			db
+				.select({
+					id: submissions.id,
+					teamId: submissions.teamId,
+					problemId: submissions.problemId,
+					state: submissions.state,
+					verdict: submissions.verdict,
+					published: submissions.published,
+					contestTimeMs: submissions.contestTimeMs,
+					afterContest: submissions.afterContest,
+					createdAt: submissions.createdAt
+				})
+				.from(submissions)
+				.where(eq(submissions.contestId, contestId)),
+			sampleResults(db, contestId),
+			db
+				.select({
+					teamId: testboxQueries.teamId,
+					problemId: testboxQueries.problemId,
+					contestTimeMs: testboxQueries.contestTimeMs,
+					createdAt: testboxQueries.createdAt
+				})
+				.from(testboxQueries)
+				.where(eq(testboxQueries.contestId, contestId)),
+			db
+				.select({
+					id: clarifications.id,
+					teamId: clarifications.teamId,
+					problemId: clarifications.problemId,
+					question: clarifications.question,
+					answer: clarifications.answer,
+					public: clarifications.public,
+					createdAt: clarifications.createdAt,
+					answeredAt: clarifications.answeredAt
+				})
+				.from(clarifications)
+				.where(eq(clarifications.contestId, contestId))
+				.orderBy(desc(clarifications.createdAt)),
+			db
+				.select({ id: announcements.id, body: announcements.body, at: announcements.at })
+				.from(announcements)
+				.where(eq(announcements.contestId, contestId))
+				.orderBy(desc(announcements.at))
+				.limit(FEED_NOTICES)
+		]);
 
 	const clock: ClockInput = {
 		startsAt: c.startsAt,
@@ -191,7 +272,8 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 			color: p.color,
 			divisions: p.divisions,
 			points: s.points,
-			queryPenaltyMinutes: s.testbox.queryPenaltyMinutes
+			queryPenaltyMinutes: s.testbox.queryPenaltyMinutes,
+			sampleTieBreaker: s.sampleTieBreaker
 		};
 	});
 	const masked =
@@ -215,7 +297,9 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 	const common = {
 		problems,
 		divisions: divs,
-		submissions: subs.flatMap((s) => (s.teamId ? [{ ...s, teamId: s.teamId }] : [])),
+		submissions: subs.flatMap((s) =>
+			s.teamId ? [{ ...s, teamId: s.teamId, samplesPassed: samplesOk.has(s.id) }] : []
+		),
 		queries: queries.flatMap((q) => (q.teamId ? [{ ...q, teamId: q.teamId }] : []))
 	};
 	const options = {
@@ -232,14 +316,81 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 		{ ...common, teams: shown, order: (t) => t.name },
 		{ ...options, freezeAtMs: freezes ? c.freezeAtMs : null }
 	);
+	const teamSubmissions = new Map<string, FeedSubmission[]>();
+	for (const s of [...subs].sort((a, b) => (a.id < b.id ? 1 : -1))) {
+		if (!s.teamId) continue;
+		let list = teamSubmissions.get(s.teamId);
+		if (!list) teamSubmissions.set(s.teamId, (list = []));
+		if (list.length >= FEED_SUBMISSIONS) continue;
+		list.push(
+			asTeamSees({
+				id: s.id,
+				problemId: s.problemId,
+				state: s.state,
+				verdict: s.verdict,
+				published: s.published,
+				afterContest: s.afterContest,
+				contestTimeMs: s.contestTimeMs,
+				createdAt: s.createdAt
+			})
+		);
+	}
 	return {
 		clock,
 		settings,
 		masked,
 		judge,
 		public: pub,
-		teamNames: new Map(teamList.map((t) => [t.id, t.name]))
+		teamNames: new Map(teamList.map((t) => [t.id, t.name])),
+		extensions: new Map(teamList.map((t) => [t.id, t.extensionMs])),
+		teamSubmissions,
+		clarifications: clars,
+		announcements: notices
 	};
+}
+
+/** Clarifications one team may see. Answers sent to everyone never say who asked. */
+function clarificationsFor(rows: ClarificationRow[], teamId: string): FeedClarification[] {
+	const out: FeedClarification[] = [];
+	for (const c of rows) {
+		const mine = c.teamId === teamId;
+		if (!mine && !(c.public && c.answer !== null)) continue;
+		out.push({
+			id: c.id,
+			problemId: c.problemId,
+			question: c.question,
+			answer: c.answer,
+			public: c.public,
+			mine,
+			createdAt: c.createdAt,
+			answeredAt: c.answeredAt
+		});
+		if (out.length >= FEED_NOTICES) break;
+	}
+	return out;
+}
+
+/** The feed for team pages: the clock, notices, and for a team its own results. */
+export function feedFor(state: BoardState, view: View, now = Date.now()): FeedMessage {
+	const clock = clockState(state.clock, now);
+	if (view.kind === 'public') return { type: 'feed', clock, announcements: [] };
+	const msg: FeedMessage = { type: 'feed', clock, announcements: state.announcements };
+	if (view.kind === 'staff') {
+		const open = state.clarifications.filter((c) => c.answer === null).length;
+		const answered = Math.max(0, ...state.clarifications.map((c) => c.answeredAt ?? 0));
+		msg.staff = {
+			openClarifications: open,
+			clarifications: `${state.clarifications.length}:${open}:${answered}`
+		};
+	} else {
+		msg.team = {
+			id: view.teamId,
+			extensionMs: state.extensions.get(view.teamId) ?? 0,
+			submissions: state.teamSubmissions.get(view.teamId) ?? [],
+			clarifications: clarificationsFor(state.clarifications, view.teamId)
+		};
+	}
+	return msg;
 }
 
 /** Only the rows and problems a division's board shows. */
@@ -270,3 +421,7 @@ export function messageFor(state: BoardState, view: View, now = Date.now()): Liv
 	}
 	return { type: 'board', board: forDivision(state.public, view.divisionId), clock };
 }
+
+/** What a socket gets: the board, or for team pages the feed. */
+export const outgoing = (state: BoardState, view: View, now = Date.now()) =>
+	view.feed ? feedFor(state, view, now) : messageFor(state, view, now);

@@ -53,7 +53,10 @@ export const ACTIONS = {
 	'rejudge.started': 'Started a rejudge',
 	'rejudge.applied': 'Applied a rejudge',
 	'rejudge.discarded': 'Discarded a rejudge',
-	'judges.stopped': 'Stopped a judge'
+	'judges.stopped': 'Stopped a judge',
+	'clarification.answered': 'Answered a clarification',
+	'announcement.posted': 'Posted an announcement',
+	'announcement.deleted': 'Deleted an announcement'
 } as const;
 
 export type Action = keyof typeof ACTIONS;

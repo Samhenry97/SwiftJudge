@@ -64,6 +64,13 @@
       "when": 1797002563465,
       "tag": "0008_live_contest",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797003648379,
+      "tag": "0009_team_side",
+      "breakpoints": true
     }
   ]
 }

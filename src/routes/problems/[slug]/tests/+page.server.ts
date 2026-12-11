@@ -70,6 +70,8 @@ const ordOf = (form: FormData) => Number(field(form, 'ord', 10));
 
 export const actions: Actions = {
 	add: async (event) => {
+		// Check who's asking before storing anything they upload.
+		await loadProblem(event.locals.db, event.locals.viewer, event.params.slug);
 		const form = await event.request.formData();
 		const input = await content(form, 'input');
 		const answer = await content(form, 'answer');
@@ -97,6 +99,8 @@ export const actions: Actions = {
 	},
 
 	zip: async (event) => {
+		// Check who's asking before storing anything they upload.
+		await loadProblem(event.locals.db, event.locals.viewer, event.params.slug);
 		const form = await event.request.formData();
 		const file = form.get('zip');
 		if (!(file instanceof File) || !file.size)

@@ -22,6 +22,7 @@ import {
 	problemVersions,
 	problems,
 	tags,
+	teams,
 	type ContestRole,
 	type ProblemKind,
 	type ProblemPrograms,
@@ -29,6 +30,8 @@ import {
 } from './db/schema.ts';
 import { ulid } from './ids.ts';
 import { contestAccess } from './auth.ts';
+import { loadPauses } from './clock.ts';
+import { problemsOpen } from '../clock.ts';
 import type { Viewer } from './session.ts';
 
 export type Problem = typeof problems.$inferSelect;
@@ -90,8 +93,13 @@ export type ProblemAccess = {
 	canShare: boolean;
 	/** Can publish to the archive or move it back down: site admins only. */
 	canPublish: boolean;
-	/** Can find it in the library and add it to a contest they manage. */
+	/** Can find it in the library and open it. */
 	canSee: boolean;
+	/**
+	 * Can add it to a contest they manage. A contest-only problem needs an admin of a contest it's
+	 * already in, the same people who could share it, so a judge can't carry it elsewhere.
+	 */
+	canAdd: boolean;
 };
 
 export async function problemAccess(
@@ -115,7 +123,11 @@ export async function problemAccess(
 		canEdit,
 		canShare: siteAdmin || myRoles.includes('contest_admin'),
 		canPublish: siteAdmin,
-		canSee: canEdit || (problem.visibility !== 'contest' && adminSomewhere)
+		canSee: canEdit || (problem.visibility !== 'contest' && adminSomewhere),
+		canAdd:
+			siteAdmin ||
+			myRoles.includes('contest_admin') ||
+			(problem.visibility !== 'contest' && adminSomewhere)
 	};
 }
 
@@ -177,9 +189,13 @@ export async function problemPins(db: Db, problemId: string) {
 			slug: contests.slug,
 			name: contests.name,
 			startsAt: contests.startsAt,
+			durationMs: contests.durationMs,
+			freezeAtMs: contests.freezeAtMs,
+			visibility: contests.visibility,
 			state: contests.state,
 			version: contestProblems.version,
-			letter: contestProblems.letter
+			letter: contestProblems.letter,
+			divisions: contestProblems.divisions
 		})
 		.from(contestProblems)
 		.innerJoin(contests, eq(contests.id, contestProblems.contestId))
@@ -219,10 +235,18 @@ export type LibraryRow = {
  * Problems the viewer can find: shared and archived ones for contest admins, plus problems from
  * contests they edit. Site admins see everything.
  */
-export async function listLibrary(db: Db, viewer: Viewer | null, q = ''): Promise<LibraryRow[]> {
+/** With `forAdding`, only problems the viewer may add to a contest (see `canAdd`). */
+export async function listLibrary(
+	db: Db,
+	viewer: Viewer | null,
+	q = '',
+	forAdding = false
+): Promise<LibraryRow[]> {
 	const siteAdmin = isSiteAdmin(viewer);
 	const roles = await editorContests(db, viewer);
-	const contestIds = [...roles.keys()];
+	const contestIds = [...roles]
+		.filter(([, role]) => !forAdding || role === 'contest_admin')
+		.map(([id]) => id);
 	const adminSomewhere = [...roles.values()].includes('contest_admin');
 	if (!siteAdmin && !contestIds.length) return [];
 
@@ -527,7 +551,8 @@ export const newProblemId = () => ulid();
 
 /**
  * Whether the viewer may read a version's statement and its files: editors, anyone for the
- * archived version, and people in a contest that uses this version (teams only once it starts).
+ * archived version, judges and admins of a contest that uses this version, and its teams and
+ * runners once the problems open. A team also needs a division that gets the problem.
  */
 export async function canReadVersion(
 	db: Db,
@@ -544,8 +569,25 @@ export async function canReadVersion(
 	const now = Date.now();
 	for (const p of pins) {
 		const access = await contestAccess(db, viewer, p.contestId);
-		if (access.siteAdmin || (access.role && access.role !== 'team')) return true;
-		if (access.role === 'team' && hasStarted(p, now)) return true;
+		if (access.siteAdmin || access.canManage || access.role === 'judge') return true;
+		if (access.role !== 'team' && access.role !== 'runner') continue;
+		if (p.state === 'closed') continue;
+		const clock = { ...p, pauses: await loadPauses(db, p.contestId) };
+		if (!problemsOpen(p, clock, now)) continue;
+		if (access.role === 'runner' || !p.divisions) return true;
+		const [team] = await db
+			.select({ divisionId: teams.divisionId })
+			.from(teams)
+			.where(
+				and(
+					eq(teams.contestId, p.contestId),
+					viewer.kind === 'login'
+						? eq(teams.contestLoginId, viewer.login.id)
+						: eq(teams.accountId, viewer.account.id)
+				)
+			)
+			.limit(1);
+		if (team?.divisionId && p.divisions.includes(team.divisionId)) return true;
 	}
 	return false;
 }

@@ -10,7 +10,8 @@ import {
 	loadPracticeProblem,
 	practicePage,
 	practiceQuery,
-	practiceRun
+	practiceRun,
+	messageForTeam
 } from '#lib/server/practice.ts';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
@@ -97,7 +98,7 @@ export const actions: Actions = {
 				stdout: r.stdout,
 				stdoutTruncated: !!r.stdoutTruncated,
 				verdict: r.verdict,
-				message: r.message ?? '',
+				message: messageForTeam(r.verdict, r.message ?? '', false),
 				timeMs: r.timeMs
 			}
 		};

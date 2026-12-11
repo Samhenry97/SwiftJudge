@@ -67,8 +67,15 @@ import {
 	type Pools
 } from '../judging/rules.ts';
 import { slotStub } from '../judging/stubs.ts';
-import { buildBoards, messageFor, type BoardState, type View } from '../board.ts';
-import type { LiveMessage } from '../../board.ts';
+import {
+	buildBoards,
+	feedFor,
+	messageFor,
+	outgoing,
+	type BoardState,
+	type View
+} from '../board.ts';
+import type { FeedMessage, LiveMessage } from '../../board.ts';
 import type { ClockInput } from '../../clock.ts';
 import { loadPauses } from '../clock.ts';
 
@@ -76,6 +83,15 @@ const MINUTE = 60_000;
 /** Changes within this long of each other go out in one broadcast. */
 const BROADCAST_MS = 1000;
 const TICKET_MS = MINUTE;
+/**
+ * Sockets keep the view they opened with, so they're renewed every 10 to 20 minutes: a broadcast
+ * closes an expired socket, and the browser asks for a fresh ticket, which checks the session
+ * again. A judge removed from the contest stops getting the judge board soon after.
+ */
+const SOCKET_MIN_MS = 10 * MINUTE;
+const SOCKET_SPREAD_MS = 10 * MINUTE;
+/** Close code for "renew your ticket". The browser reconnects. */
+const RENEW = 4001;
 /** How long a page waits for a run before giving up. */
 const RUN_WAIT_MS = 2 * MINUTE;
 
@@ -83,6 +99,14 @@ type PendingRun = { job: RunJob; done: (r: RunOutcome) => void };
 
 type ContestTimes = ClockInput & { state: string };
 type Ticket = { view: View; expires: number };
+/** What each socket carries. Sockets from before renewals carry the bare view. */
+type Attachment = { view: View; until: number };
+
+function attachment(ws: WebSocket): Attachment | null {
+	const a = ws.deserializeAttachment() as Attachment | View | null;
+	if (!a) return null;
+	return 'kind' in a ? { view: a, until: 0 } : a;
+}
 
 export class ContestRoom extends DurableObject<Env> {
 	private queue = new JobQueue();
@@ -216,6 +240,13 @@ export class ContestRoom extends DurableObject<Env> {
 		return boards && messageFor(boards, view);
 	}
 
+	/** The feed message for a team page load. The caller decides the view from the session. */
+	async feed(room: string, view: View): Promise<FeedMessage | null> {
+		await this.ready(room);
+		const boards = await this.currentBoards();
+		return boards && feedFor(boards, view);
+	}
+
 	/** A one-use ticket for a socket. The caller decides the view from the session. */
 	async ticket(room: string, view: View): Promise<string> {
 		await this.ready(room);
@@ -249,9 +280,10 @@ export class ContestRoom extends DurableObject<Env> {
 		const pair = new WebSocketPair();
 		const [client, server] = Object.values(pair);
 		this.ctx.acceptWebSocket(server);
-		server.serializeAttachment(ticket.view);
+		const until = Date.now() + SOCKET_MIN_MS + Math.random() * SOCKET_SPREAD_MS;
+		server.serializeAttachment({ view: ticket.view, until } satisfies Attachment);
 		const boards = await this.currentBoards();
-		if (boards) server.send(JSON.stringify(messageFor(boards, ticket.view)));
+		if (boards) server.send(JSON.stringify(outgoing(boards, ticket.view)));
 		return new Response(null, { status: 101, webSocket: client });
 	}
 
@@ -290,11 +322,20 @@ export class ContestRoom extends DurableObject<Env> {
 		const now = Date.now();
 		const out = new Map<string, string | null>();
 		for (const ws of this.ctx.getWebSockets()) {
-			const view = ws.deserializeAttachment() as View | null;
-			if (!view) continue;
+			const a = attachment(ws);
+			if (!a) continue;
+			if (a.until < now) {
+				try {
+					ws.close(RENEW, 'Renew');
+				} catch {
+					// Already closing.
+				}
+				continue;
+			}
+			const view = a.view;
 			const key = JSON.stringify(view);
 			if (!out.has(key)) {
-				const msg = messageFor(boards, view, now);
+				const msg = outgoing(boards, view, now);
 				// The clock's own `now` changes every time, so compare without it.
 				const same = JSON.stringify({ ...msg, clock: boards.clock });
 				out.set(key, this.lastSent.get(key) === same ? null : JSON.stringify(msg));
@@ -492,6 +533,9 @@ export class ContestRoom extends DurableObject<Env> {
 				// Finished already, for example by a slot that kept judging through a restart.
 				this.queue.remove(job.key);
 				continue;
+			} else if (!job.rejudgeId) {
+				// The team sees "Judging".
+				this.queueBroadcast();
 			}
 			if (job.attempts > MAX_ATTEMPTS) {
 				// It took down a judge every time. Don't let it loop.

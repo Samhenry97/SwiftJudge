@@ -32,6 +32,14 @@ export const actions: Actions = {
 		const pwProblem = passwordProblem(password, username, email);
 		if (pwProblem) return fail(400, { ...values, message: pwProblem });
 
+		// Limited before the lookup, so nobody can test which emails have accounts at speed.
+		if (!(await allowed(env.EMAIL_LIMIT, clientIp(event)))) {
+			return fail(429, {
+				...values,
+				message: 'Too many sign-ups from here. Wait a minute and try again.'
+			});
+		}
+
 		const db = locals.db;
 		const [byEmail] = await db
 			.select({ id: accounts.id })
@@ -50,13 +58,6 @@ export const actions: Actions = {
 			.where(eq(accounts.username, username))
 			.limit(1);
 		if (byName) return fail(400, { ...values, message: 'That username is taken.' });
-
-		if (!(await allowed(env.EMAIL_LIMIT, clientIp(event)))) {
-			return fail(429, {
-				...values,
-				message: 'Too many sign-ups from here. Wait a minute and try again.'
-			});
-		}
 
 		const id = ulid();
 		await db.insert(accounts).values({

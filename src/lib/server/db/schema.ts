@@ -700,3 +700,54 @@ export const testboxQueries = sqliteTable(
 		index('testbox_queries_account').on(t.accountId, t.problemId)
 	]
 );
+
+// ---------------------------------------------------------------------------------------------
+// Step 8: the team side (PLAN.md section 8).
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Questions from teams and the judges' answers. A public answer goes to every team and never
+ * shows who asked.
+ */
+export const clarifications = sqliteTable(
+	'clarifications',
+	{
+		id: text().primaryKey(),
+		contestId: text()
+			.notNull()
+			.references(() => contests.id),
+		teamId: text()
+			.notNull()
+			.references(() => teams.id),
+		/** Null for a question about the contest in general. */
+		problemId: text().references(() => problems.id),
+		question: text().notNull(),
+		answer: text(),
+		/** Whether the answer went to every team. */
+		public: integer({ mode: 'boolean' }).notNull().default(false),
+		answeredByAccountId: text().references(() => accounts.id),
+		answeredByLoginId: text().references(() => contestLogins.id),
+		answeredAt: integer(),
+		createdAt: now()
+	},
+	(t) => [
+		index('clarifications_contest').on(t.contestId, t.createdAt),
+		index('clarifications_team').on(t.teamId, t.createdAt)
+	]
+);
+
+/** Notices from judges to every team in a contest. */
+export const announcements = sqliteTable(
+	'announcements',
+	{
+		id: text().primaryKey(),
+		contestId: text()
+			.notNull()
+			.references(() => contests.id),
+		body: text().notNull(),
+		byAccountId: text().references(() => accounts.id),
+		byLoginId: text().references(() => contestLogins.id),
+		at: now()
+	},
+	(t) => [index('announcements_contest').on(t.contestId, t.at)]
+);

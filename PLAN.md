@@ -77,7 +77,7 @@ One team login works on several devices at once, for teams whose members are in 
 - All passwords are hashed (PBKDF2 through WebCrypto, which Workers support).
 - Every permission check runs on the server against the session. Nothing the browser sends decides a role.
 - Forms use SvelteKit's built-in CSRF origin check. JSON endpoints check the origin too.
-- Password sign-ins are rate-limited per IP and per username. That's what keeps three-word passwords safe enough for a contest.
+- Password sign-ins are rate-limited per username (8 a minute), which is what keeps three-word passwords (about 170 million of them) safe enough for a contest. The per-IP limit is 300 a minute, because a school lab signs every team in from one address at once. It was 20 until step 10 showed a lab would lock itself out.
 
 ### Activity log
 
@@ -98,12 +98,14 @@ Browser ──HTTP──▶ Worker (SvelteKit) ──▶ D1 / R2
 - **D1 is the record.** The contest DO holds live state in memory and rebuilds it from D1 when it wakes. If a DO restarts mid-contest, nothing is lost.
 - **WebSockets** use the hibernation API, so hundreds of idle audience sockets cost almost nothing. Each socket carries its view (staff, one team, or public for one division), and the DO sends each one only what that view may see.
 - **Sockets get in with tickets.** SvelteKit can't pass a WebSocket through, so `/live/<contest>` is answered in front of it (`src/lib/server/live.ts`, wired in by `scripts/worker-exports.js` in production and by the Durable Object Worker in dev, which Vite proxies `/live` to). That code checks nothing. The page asks the room for a one-use ticket after checking the session or audience token (`/c/<slug>/live`, `/a/<token>/live`), and the room accepts a socket only with an unused ticket from the last minute. Tickets live in the room's storage, so they survive hibernation.
+- **Sockets renew.** A socket keeps the view it opened with, so each one lasts 10 to 20 minutes (spread out so they don't all renew at once). The next broadcast after that closes it, and the browser gets a fresh ticket, which checks the session again. A judge removed from a contest stops getting the judge board within 20 minutes.
 - **Board updates.** Anything that changes results, the clock, settings, teams or divisions calls the room's `changed`. The room rebuilds both boards from D1 at most once a second and sends a view only when its board changed.
 - **Judges pull work.** A free `JudgeSlot` asks the contest DO for the next job. When a submission arrives, the DO wakes idle slots, and each woken slot keeps pulling until the queue is empty. No polling loops.
 - **Leases:** every job handed out has a lease. If a slot dies mid-job, the lease runs out and the job goes back on the queue.
 - **Two lanes.** Official submissions always go first. Sample runs and test box queries use their own smaller pool, so a burst of sample runs never delays real verdicts.
 - **Pool size is a contest setting,** for example 8 judge slots and 2 box slots. An admin can change it mid-contest. Pools start at contest start, so nobody waits through cold starts, and stop when it ends.
 - **A site-wide cap.** A `JudgeFleet` Durable Object counts running containers, and a slot takes a seat from it before starting one. Past `MAX_JUDGES` (1 in `wrangler.jsonc` for now, 24 planned) no new container starts and the job waits. Seats expire without a heartbeat, so a vanished slot can't hold one.
+- **Idle seats give way to work.** Seats remember whether their slot is idle. When the fleet is full, a slot holding a job takes an idle slot's seat, and that slot stops its container. Warming never takes a seat. Without this, a warm judge with nothing to do held the last seat while sample runs waited in the box lane forever (found in step 8 with `MAX_JUDGES` at 1).
 - **Idle judges stop.** A slot stops its container after 5 idle minutes, unless its contest is running and the pool is meant to stay warm. The container's own 10-minute inactivity timeout is a backstop.
 - **How the classes ship.** adapter-cloudflare builds `_worker.js` without Durable Objects, so `scripts/worker-exports.js` adds `export * from` `src/lib/server/durable/index.ts` after `vite build`, and wrangler bundles them on deploy. `vite dev` can't host Durable Objects, so `pnpm dev` (`scripts/dev.mjs`) runs them in a second Worker under `wrangler dev`, points the dev server's bindings at it, and starts the judge image in local Docker. JudgeSlot talks to that container through `JUDGE_AGENT_URL` instead of starting a Cloudflare container.
 - **Permanent open contests** have no start, so their slots start on demand and stop after a few idle minutes. The first submission or sample run after a quiet spell waits for a cold start (0.5 to 3.5 s in the spike). The UI shows "Starting a judge..." during that wait.
@@ -121,7 +123,7 @@ The spike (`spike/RESULTS.md`) showed this works: isolate gets writable cgroups 
 - The agent stays simple, with no core pinning.
 - Pools grow and shrink one judge at a time.
 
-**Instance size:** a custom size of 1 vCPU, about 3 GiB memory and about 6 GB disk, passed to `start()`. That fits a Java submission plus compiling, and costs about half of `standard-2` (1 vCPU, 6 GiB), since memory is billed on reserved size. Check that Cloudflare accepts this memory-to-CPU ratio. If not, use `standard-2`. CPU is billed on use, so it costs the same however judges are split. A 5-hour contest with 8 judges costs roughly $1 with the custom size, or $2 to $3 with `standard-2`.
+**Instance size:** a custom size of 1 vCPU, about 3 GiB memory and about 6 GB disk, passed to `start()`. That fits a Java submission plus compiling, and costs about half of `standard-2` (1 vCPU, 6 GiB), since memory is billed on reserved size. Cloudflare's docs allow it (section 19). If a custom container fails to start, the slot falls back to `standard-2` for an hour. CPU is billed on use, so it costs the same however judges are split. A 5-hour contest with 8 judges costs roughly $1 with the custom size, or $2 to $3 with `standard-2`.
 
 Each container runs a small judge agent, written in Go, listening on a local port. The `JudgeSlot` DO drives it over that port. The container has no internet (`enableInternet: false`), so the DO fetches test data from R2 and pushes it in. The agent caches test data by content hash, so each container downloads a problem's data once.
 
@@ -197,7 +199,7 @@ Each verdict is either published automatically or held for a judge. This is a co
 | Presentation Error | Hold |
 | Judging Error | Always hold |
 
-A held submission shows "Pending" to the team, and on the board, until a judge confirms or changes it. Held submissions don't count toward penalties until a judge decides.
+A held submission shows "Pending" on the board until a judge confirms or changes it. Its team sees it exactly like a submission still being judged, because "held" on its own would hint at the verdict (only Presentation Error is held by default). Held submissions don't count toward penalties until a judge decides.
 
 ### 4.6 Judge workflow
 
@@ -250,7 +252,7 @@ Settings are stored as JSON on contests and problems and checked with one schema
 | Archive | Also public in the practice archive (section 6.2). |
 
 - **New problems start as contest only.** A contest admin who creates a problem for a private contest gets one that stays inside it.
-- **Unlocking:** that contest's admins can move a problem to shared. Only site admins can publish to the archive, or move a problem back down.
+- **Unlocking:** that contest's admins can move a problem to shared. They're also the only ones who can add a contest-only problem to another contest they run. A judge on the contest can edit it there but can't carry it elsewhere. Only site admins can publish to the archive, or move a problem back down.
 - **Who can edit:** site admins, plus contest admins and judges of any contest that uses the problem.
 - **Versions.** Each contest pins one version, so an edit made for one contest never changes another. A version is edited in place until it locks, so setting up a contest doesn't create dozens of versions. It locks when a submission is judged against it (the judge sets `frozen_at`), when a contest using it has started, when a second contest uses it, or when it's the archive's version. The next edit to a locked version copies it to a new version first, and the editor says so. The Versions page lists every contest using the problem and which version each one pins, with a button to move a contest to the newest version. Rejudges show which version they use.
 - **Files** (tests, images, checkers) live in R2 once each under `blobs/<sha256>`, and rows hold only the hash. A new version copies rows, never data. Custom checkers use the Kattis output validator interface (exit 42 accepts, 43 rejects) and can bring helper files like `validate.h`.
@@ -285,7 +287,7 @@ A public problem list where anyone with a site account can solve problems outsid
 ### 7.1 Interactor
 
 - The interactor and the solution run in two separate isolate boxes, joined by pipes both ways.
-- The interactor's exit code gives the verdict. It can also write a judge-only message.
+- The interactor's exit code gives the verdict. It can also write a judge-only message. Sample runs and custom input never show it, or a custom checker's message, to teams. Only the agent's own idle-limit hint gets through.
 - Wall-time limit on the pair, plus an idle limit, so a solution that forgets to flush gets a clear "Idle limit: did you flush?" message instead of a vague TLE.
 - A capped transcript of the exchange is saved for judges, for failing tests only, next to where a standard problem keeps its output.
 - The judge agent runs both boxes and relays the pipes itself, so it can record the transcript, count output and notice when both sides go quiet. The idle limit is the time limit plus a second, and at least two seconds. An idle stop counts as TLE, whatever the interactor says after it.
@@ -311,8 +313,11 @@ A public problem list where anyone with a site account can solve problems outsid
   - Every run shows stdout, stderr, time and memory.
   - Nothing about sample runs is stored beyond rate limit counts. A run job (sample run, custom input or test box query) lives only in the room DO's memory, under the key `x:<id>`, in the box lane. The Worker request waits up to two minutes for the answer. If the DO restarts, the run is lost and the page asks you to try again.
 - **Submissions:** live verdict updates over the WebSocket, per-test results for samples only, compiler output on Compile Error, and judge notes on overrides.
-- **Clarifications:** ask about a problem or the contest in general. Answers go to the asking team or to everyone. Answers sent to everyone never show who asked. Judges have canned answers ("Read the problem statement.", "No comment.").
-- **Announcements** from judges show as a banner and stay in a list.
+- **Clarifications:** ask about a problem or the contest in general. Answers go to the asking team or to everyone. Answers sent to everyone never show who asked. Judges have canned answers ("Read the problem statement.", "No comment."). Judges answer on the judge area's **Clarifications** tab, and the contest tabs show how many are waiting. Teams see a count of answers they haven't opened yet.
+- **Announcements** from judges show as a banner and stay in a list. A team can close the banner, and the next announcement brings it back.
+- **Team pages** live under `/c/<contest>`: the problem list, `/p/<letter>` (statement, editor, sample runs, test box, your submissions), `/submissions`, `/s/<id>` and `/clarifications`. They share one layout with the clock, tabs and banners.
+- **The feed.** Team pages don't show the board, so their socket gets a small feed instead (`FeedMessage` in `src/lib/board.ts`, about 1 KB): the clock, announcements, and for a team its own submissions and the clarifications it may see. Staff get a count of open clarifications. The room builds the feed from the same D1 read as the boards, so it costs nothing extra.
+- **Joining open contests:** a signed-in site account clicks "Join" on the contest page and becomes a team of one under its display name, picking a division if the contest has any.
 - **Countdown:** before the start, teams see a countdown and no problems.
 - **After the end:** teams can keep submitting and get verdicts, but nothing changes the board. A banner says the contest is over and that new submissions don't count, and those submissions are marked "after contest" everywhere they appear.
 - **Contest list:** signed-in site accounts see open contests (running, upcoming, permanent, finished) and any contests they're staff on. Private contests never appear in public lists.
@@ -499,22 +504,25 @@ What it got wrong, and what we do instead:
 
 1. **Spike: judging in Containers.** Done on 2026-12-10, see `spike/RESULTS.md`. isolate works, every limit holds, and CPU timing is steady enough.
 2. **Skeleton.** Done on 2026-12-10 and deployed to swiftjudge.com. SvelteKit app, D1 schema and migrations, Google, GitHub and password sign-in with email confirmation, contest logins with username patterns, sessions, roles, the activity log, the design tokens with light and dark mode, and the layout.
-3. **Problems and languages.** Built on 2026-12-10, not yet deployed or tried in a browser. Problem editor, versions, tests in R2, statement rendering with math, package import and export, language profiles.
+3. **Problems and languages.** Built on 2026-12-10 and deployed. Problem editor, versions, tests in R2, statement rendering with math, package import and export, language profiles.
 4. **Judging.** Built on 2026-12-10. Staff test runs and kept solutions on the problem's Test tab added on 2026-12-11. The judge image passes its smoke test in local Docker (all 8 languages and every verdict), but nothing has run in Cloudflare containers yet. The board preview for rejudges waits for scoring in step 7. Contest DO queue, `JudgeSlot` pool, judge agent, comparison, verdicts, auto or hold, audit log, judge queue with claims, diff view.
-5. **Interactive and test box problems.** Built on 2026-12-11, not yet deployed. The judge agent runs interactors with transcripts and an idle limit, and runs sample runs, custom input and test box queries. The judge image passes its smoke test in local Docker. Judges see transcripts and the test box query log. Contest teams get the query form with the team side in step 8.
-6. **Practice archive.** Built on 2026-12-11, not yet deployed. Search and filters, the show tags switch, the problem page with CodeMirror, sample runs, custom input, test box queries, submissions and progress. Problems in a contest that hasn't ended stay hidden.
+5. **Interactive and test box problems.** Built on 2026-12-11 and deployed. The judge agent runs interactors with transcripts and an idle limit, and runs sample runs, custom input and test box queries. The judge image passes its smoke test in local Docker. Judges see transcripts and the test box query log. Contest teams get the query form with the team side in step 8.
+6. **Practice archive.** Built on 2026-12-11 and deployed. Search and filters, the show tags switch, the problem page with CodeMirror, sample runs, custom input, test box queries, submissions and progress. Problems in a contest that hasn't ended stay hidden.
 7. **Live contest.** Built and deployed on 2026-12-11. Migration 0008. Tested against local D1 with sockets from Node: views, freeze, divisions, masking and clock broadcasts all behave, but nobody has looked at the board in a browser yet. Left for later: the sample tie-breaker setting isn't used in scoring yet, and boards are sent whole (about 50 to 100 KB for 300 teams), which the step 10 load test should measure. Scoring, both boards, freeze, divisions, masking, audience link, projector mode, clock controls.
-8. **Team side.** Submit, live verdicts, sample runs and custom input, clarifications, announcements, rate limits. Reuse the practice problem page's editor, sample runs and test box panel.
+8. **Team side.** Built and deployed on 2026-12-11. Migration 0009 (clarifications and announcements). Tested locally with `LOCAL=1 pnpm dev` and `scripts/seed-local.mjs`, which now also seeds a running contest with two team logins. Submit, live verdicts over the feed socket, sample runs and custom input, test box queries, clarifications, announcements, rate limits, joining open contests, and contest states on the contest list.
 9. **Contest day extras.** Problemset and login sheet PDFs, balloons and runners, rejudge with preview, reveal, exports.
 10. **Hardening.** A load test simulating 300 teams submitting at the same time in the last ten minutes. A crash test: kill a judge container mid-submission (and make the agent run out of memory) and check the submission is requeued, judged once, and the container comes back. A security review of every endpoint against section 2. A full practice contest with real people.
+   - Load test, 2026-12-11, local dev with one judge (`scripts/loadtest.mjs`): 300 team feeds and 50 audience boards, 600 submissions over ten minutes. Every submission got a verdict (p50 1.1 s, p95 1.2 s, submit p95 173 ms, page p95 175 ms), with no socket failures or errors. Feed messages are about 1 KB. Board messages are 89 KB at p50 and 126 KB at most, so 50 viewers pulled about 1.3 GB in ten minutes. It found that a warm idle judge held the only seat and starved sample runs, now fixed by idle-seat eviction.
+   - Crash test, 2026-12-11 (`scripts/crashtest-local.mjs`): killing the judge mid-submission requeues it, it's judged once after the restart (one audit row, one result per test), and a judge killed while idle comes back for the next submission. The out-of-memory case isn't covered yet.
+   - Security review done, fixes in step 8's change. Still to do: a load test on production with containers, and the practice contest with real people.
 
 ## 19. Open questions
 
-- Does Cloudflare accept a custom 1 vCPU, 3 GiB instance? Check on the first deploy with containers by setting `JUDGE_INSTANCE` to `custom`. It's `standard-2` until then.
+- Does Cloudflare accept a custom 1 vCPU, 3 GiB instance? Its docs (checked 2026-12-11) allow custom sizes from `start()` under the `durable_object` policy, from 1/16 vCPU, 256 MiB and 2 GB up to 4 vCPU, 12 GiB and 20 GB, with no ratio rules. `JUDGE_INSTANCE` is `custom` from step 10, and a slot whose custom container fails to start uses `standard-2` for an hour. Confirm on the next deploy with containers.
 - One image with every toolchain, or one per language? The spike image (GCC and Python) was 470 MB and started in 0.5 to 3.5 s. Java and .NET will add a lot, so measure cold starts again once they're in.
 - Similarity check for copied code after online contests. Left out for now.
 - Teams of several people in open contests. Solo only for now.
-- Board messages are whole boards. If the load test shows they're too big for 300 teams, send changed rows only.
+- Board messages are whole boards, up to 126 KB for 300 teams in the load test. That works, but it's about 1.3 GB per 50 viewers per ten busy minutes. Send changed rows only if bandwidth becomes a cost.
 - Hold off for now: a plan for venues whose internet drops mid-contest.
 
 ## 20. Decided defaults

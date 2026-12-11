@@ -67,6 +67,17 @@ export async function liveStart(env: Env, contestId: string, view: View) {
 	return { message, socket: `/live/${contestId}?t=${ticket}` };
 }
 
+/** The first feed message for a team page, and a socket ticket for its updates. */
+export async function feedStart(env: Env, contestId: string, view: View) {
+	const feedView = { ...view, feed: true };
+	const room = roomStub(env, contestId);
+	const [message, ticket] = await Promise.all([
+		room.feed(contestId, feedView),
+		room.ticket(contestId, feedView)
+	]);
+	return { message, socket: `/live/${contestId}?t=${ticket}` };
+}
+
 /** A fresh socket address, for reconnects. */
 export async function liveTicket(env: Env, contestId: string, view: View) {
 	const ticket = await roomStub(env, contestId).ticket(contestId, view);

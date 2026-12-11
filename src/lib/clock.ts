@@ -113,6 +113,15 @@ export function endsAtFor(c: ClockInput, now: number, extensionMs = 0): number |
 	return now + (c.durationMs + extensionMs - elapsed);
 }
 
+/**
+ * Whether teams can see a contest's problems: after the start, or any time in a permanent open
+ * contest. A private contest with no start never opens, the same rule submissions follow.
+ */
+export function problemsOpen(contest: { visibility: string }, clock: ClockInput, now: number) {
+	if (clock.startsAt === null) return contest.visibility === 'open';
+	return clockState(clock, now).phase !== 'before';
+}
+
 /** "1:05:09" or "5:09", for contest times and countdowns. */
 export function formatClock(ms: number): string {
 	const total = Math.max(0, Math.floor(ms / 1000));

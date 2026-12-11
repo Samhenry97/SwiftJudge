@@ -26,7 +26,7 @@ export const load: PageServerLoad = async (event) => {
 	const db = event.locals.db;
 	const [list, library, divs] = await Promise.all([
 		contestProblemList(db, contest.id),
-		listLibrary(db, event.locals.viewer),
+		listLibrary(db, event.locals.viewer, '', true),
 		db
 			.select({ id: divisions.id, name: divisions.name })
 			.from(divisions)
@@ -100,7 +100,7 @@ export const actions: Actions = {
 		const db = event.locals.db;
 		const id = field(await event.request.formData(), 'problemId', 40);
 		const [problem] = await db.select().from(problems).where(eq(problems.id, id)).limit(1);
-		if (!problem || !(await problemAccess(db, event.locals.viewer, problem)).canSee)
+		if (!problem || !(await problemAccess(db, event.locals.viewer, problem)).canAdd)
 			return fail(404, { error: "That problem isn't in your library." });
 		const list = await contestProblemList(db, contest.id);
 		if (list.some((p) => p.problemId === id))

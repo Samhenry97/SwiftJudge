@@ -39,6 +39,8 @@
 		border-bottom: var(--outline);
 		margin-bottom: 1.5rem;
 		overflow-x: auto;
+		/* The current tab overlaps the line by its outline, which would show a scrollbar. */
+		scrollbar-width: none;
 	}
 	.tabs a {
 		padding: 0.5rem 0.9rem;

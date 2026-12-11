@@ -64,6 +64,64 @@ export type LiveMessage = {
 	self?: { teamId: string; name: string };
 };
 
+/** One of a team's own submissions. The verdict is null until the team may see it. */
+export type FeedSubmission = {
+	id: string;
+	problemId: string;
+	state: 'queued' | 'judging' | 'done';
+	/** Null while held for a judge. Teams see their own verdicts during the freeze. */
+	verdict: string | null;
+	afterContest: boolean;
+	contestTimeMs: number | null;
+	createdAt: number;
+};
+
+/** A clarification a team may see: its own questions, and answers sent to everyone. */
+export type FeedClarification = {
+	id: string;
+	problemId: string | null;
+	question: string;
+	answer: string | null;
+	public: boolean;
+	/** Whether this team asked it. Public answers never say who asked. */
+	mine: boolean;
+	createdAt: number;
+	answeredAt: number | null;
+};
+
+export type FeedAnnouncement = { id: string; body: string; at: number };
+
+/**
+ * What the socket sends team pages, which don't show the board (PLAN.md section 8). Much smaller
+ * than a board message, so 300 teams with the problem page open cost little.
+ */
+export type FeedMessage = {
+	type: 'feed';
+	clock: ClockState;
+	announcements: FeedAnnouncement[];
+	team?: {
+		id: string;
+		/** This team's extension (section 10), which moves only its own end. */
+		extensionMs: number;
+		submissions: FeedSubmission[];
+		clarifications: FeedClarification[];
+	};
+	/** Staff get a count, and `clarifications` changes whenever one is asked or answered. */
+	staff?: { openClarifications: number; clarifications: string };
+};
+
+/**
+ * A submission as its team sees it. A held verdict looks exactly like one still being judged,
+ * since "held" alone would hint at the verdict (only Presentation Error is held by default).
+ */
+export function asTeamSees<S extends { state: FeedSubmission['state']; verdict: string | null }>(
+	s: S & { published: boolean }
+): Omit<S, 'published'> {
+	const { published, ...rest } = s;
+	if (s.state !== 'done') return { ...rest, verdict: null };
+	return published ? rest : { ...rest, state: 'judging', verdict: null };
+}
+
 /** Rows for one division, with that division's ranks. Null shows everyone. */
 export function rowsFor(board: Board, divisionId: string | null): BoardRow[] {
 	if (!divisionId) return board.rows;

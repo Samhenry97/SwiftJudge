@@ -8,6 +8,10 @@
  * before the solve, plus the test box query penalty for queries before it. Tied teams share a
  * rank and the next rank skips. Permanent contests have no clock, so they rank by score, then
  * rejected attempts, then who reached their score first.
+ *
+ * The sample tie-breaker (section 5) comes last: among teams still tied, more problems with a
+ * counted submission that passed every sample ranks higher. Only problems with the setting on
+ * count it.
  */
 import type { Board, BoardProblem, BoardRow, Cell } from '../board.ts';
 
@@ -18,7 +22,11 @@ export type ScoreTeam = {
 	divisionId: string | null;
 };
 
-export type ScoreProblem = BoardProblem & { points: number; queryPenaltyMinutes: number };
+export type ScoreProblem = BoardProblem & {
+	points: number;
+	queryPenaltyMinutes: number;
+	sampleTieBreaker?: boolean;
+};
 
 export type ScoreSubmission = {
 	id: string;
@@ -30,6 +38,8 @@ export type ScoreSubmission = {
 	contestTimeMs: number | null;
 	afterContest: boolean;
 	createdAt: number;
+	/** Whether it passed every sample. Only read for problems with the sample tie-breaker. */
+	samplesPassed?: boolean;
 };
 
 export type ScoreQuery = {
@@ -58,10 +68,11 @@ function scoreCell(
 	queries: ScoreQuery[],
 	problem: ScoreProblem,
 	o: ScoreOptions
-): { cell: Cell; solve: Solve | null; penalty: number } {
+): { cell: Cell; solve: Solve | null; penalty: number; samples: boolean } {
 	let attempts = 0;
 	let pending = 0;
 	let solve: Solve | null = null;
+	let samples = false;
 	for (const s of subs) {
 		if (s.afterContest) continue;
 		const frozen =
@@ -71,6 +82,7 @@ function scoreCell(
 			pending++;
 			continue;
 		}
+		if (s.samplesPassed) samples = true;
 		if (s.verdict === 'AC') {
 			const t = when(s, o.permanent);
 			solve = { at: t, minutes: o.permanent ? null : Math.floor(t / 60_000) };
@@ -97,14 +109,15 @@ function scoreCell(
 			firstInDivision: false
 		},
 		solve,
-		penalty
+		penalty,
+		samples: samples || solve !== null
 	};
 }
 
-type Scored = BoardRow & { lastSolve: number };
+type Scored = BoardRow & { lastSolve: number; samples: number };
 
 const better = (a: Scored, b: Scored) =>
-	b.score - a.score || a.penalty - b.penalty || a.lastSolve - b.lastSolve;
+	b.score - a.score || a.penalty - b.penalty || a.lastSolve - b.lastSolve || b.samples - a.samples;
 
 /** Sets `key` on sorted rows: 1, 1, 3 for ties. */
 function assignRanks(rows: Scored[], key: 'rank' | 'divisionRank') {
@@ -160,13 +173,15 @@ export function score(
 			score: 0,
 			penalty: 0,
 			cells: {},
-			lastSolve: 0
+			lastSolve: 0,
+			samples: 0
 		};
 		for (const p of input.problems) {
 			const subs = byCell.get(`${t.id}/${p.id}`);
 			if (!subs) continue;
 			const r = scoreCell(subs, queriesByCell.get(`${t.id}/${p.id}`) ?? [], p, o);
 			row.cells[p.id] = r.cell;
+			if (p.sampleTieBreaker && r.samples) row.samples++;
 			if (!r.solve) continue;
 			row.solved++;
 			row.score += p.points;
@@ -205,7 +220,7 @@ export function score(
 			divisions
 		})),
 		divisions: input.divisions,
-		rows: rows.map(({ lastSolve: _, ...r }) => r),
+		rows: rows.map(({ lastSolve: _, samples: __, ...r }) => r),
 		points: input.problems.some((p) => p.points !== 1),
 		permanent: o.permanent,
 		frozen: o.freezeAtMs !== null

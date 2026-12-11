@@ -1,8 +1,17 @@
 <script lang="ts">
-	import { ROLE_NAMES } from '#lib/format.ts';
+	import { ROLE_NAMES, formatTime } from '#lib/format.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+
+	/** Running, upcoming, permanent or finished. Pauses can push the end back a little. */
+	function when(c: { state: string; startsAt: number | null; durationMs: number | null }) {
+		if (c.state === 'closed') return 'Closed';
+		if (c.startsAt === null) return 'Always open';
+		if (c.startsAt > data.now) return `Starts ${formatTime(c.startsAt)}`;
+		if (c.durationMs !== null && c.startsAt + c.durationMs < data.now) return 'Finished';
+		return 'Running';
+	}
 </script>
 
 <div class="wrap">
@@ -26,7 +35,10 @@
 			{#each data.mine as c (c.id)}
 				<li class="card">
 					<a href="/c/{c.slug}">{c.name}</a>
-					<span class="tag">{ROLE_NAMES[c.role as keyof typeof ROLE_NAMES]}</span>
+					<span class="row tags">
+						<span class="tag dim">{when(c)}</span>
+						<span class="tag">{ROLE_NAMES[c.role as keyof typeof ROLE_NAMES]}</span>
+					</span>
 				</li>
 			{/each}
 		</ul>
@@ -38,7 +50,7 @@
 			{#each data.open as c (c.id)}
 				<li class="card">
 					<a href="/c/{c.slug}">{c.name}</a>
-					{#if c.state === 'closed'}<span class="tag dim">Closed</span>{/if}
+					<span class="tag dim">{when(c)}</span>
 				</li>
 			{/each}
 		</ul>
@@ -71,6 +83,11 @@
 		justify-content: space-between;
 		align-items: center;
 		gap: 1rem;
+	}
+	.tags {
+		gap: 0.3rem;
+		flex-wrap: wrap;
+		justify-content: flex-end;
 	}
 	.contests a {
 		font-weight: 700;

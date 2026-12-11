@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+// Crash test for `LOCAL=1 pnpm dev` (PLAN.md section 18, step 10). Sends a slow submission to
+// the seed contest, kills the judge container with SIGKILL while it's judging (what an
+// out-of-memory kill looks like from outside), starts the container again, and checks the
+// submission went back on the queue and was judged exactly once. Local only: it reads the local
+// database and restarts the local `sj-judge-dev` container.
+//
+//   node scripts/seed-local.mjs && node scripts/crashtest-local.mjs
+import { execFileSync, spawnSync } from 'node:child_process';
+import { AGENT_PORT } from './dev-config.js';
+
+const BASE = 'http://localhost:5174';
+const COOKIE = 'sj_session=local-dev-team1-token';
+const CONTAINER = 'sj-judge-dev';
+const IMAGE = 'swiftjudge-judge:dev';
+// About a second of CPU on each of the three tests, under the 2 s limit.
+const SLOW = `import time
+t = time.process_time()
+while time.process_time() - t < 1.0:
+    pass
+print(sum(map(int, input().split())))
+`;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sql = (q) =>
+	JSON.parse(
+		execFileSync(
+			'pnpm',
+			['exec', 'wrangler', 'd1', 'execute', 'DB', '--local', '--json', '--command', q],
+			{
+				stdio: ['ignore', 'pipe', 'ignore']
+			}
+		).toString()
+	)[0].results;
+
+async function submit(source) {
+	const r = await fetch(`${BASE}/c/seed-contest/p/A?/submit`, {
+		method: 'POST',
+		headers: {
+			cookie: COOKIE,
+			origin: BASE,
+			'x-sveltekit-action': 'true',
+			'content-type': 'application/x-www-form-urlencoded'
+		},
+		body: new URLSearchParams({ language: 'python3', source })
+	});
+	const res = await r.json();
+	if (res.type !== 'success') throw new Error(`submit failed: ${res.data}`);
+	return JSON.parse(res.data)[1];
+}
+
+const state = (id) => sql(`select state, verdict, attempts from submissions where id = '${id}'`)[0];
+
+function startContainer() {
+	spawnSync('docker', ['rm', '-f', CONTAINER], { stdio: 'ignore' });
+	const r = spawnSync(
+		'docker',
+		[
+			'run',
+			'-d',
+			'--rm',
+			'--name',
+			CONTAINER,
+			'--privileged',
+			'--cgroupns=private',
+			'-p',
+			`127.0.0.1:${AGENT_PORT}:8080`,
+			IMAGE
+		],
+		{ stdio: 'ignore' }
+	);
+	if (r.status !== 0) throw new Error('could not start the judge container');
+}
+
+async function waitFor(id, pred, what, ms = 120_000) {
+	const until = Date.now() + ms;
+	for (;;) {
+		const s = state(id);
+		if (pred(s)) return s;
+		if (Date.now() > until) throw new Error(`timed out waiting for ${what}: ${JSON.stringify(s)}`);
+		await sleep(250);
+	}
+}
+
+const results = [];
+const check = (name, ok, detail) => {
+	results.push({ name, ok, detail });
+	console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? `: ${detail}` : ''}`);
+};
+
+// 1. Kill the judge mid-submission.
+const id = await submit(SLOW);
+console.log(`Submitted ${id}, waiting for a judge to take it...`);
+await waitFor(id, (s) => s.state === 'judging', 'judging');
+await sleep(800);
+const killedAt = Date.now();
+spawnSync('docker', ['kill', '-s', 'KILL', CONTAINER], { stdio: 'ignore' });
+console.log('Killed the judge container mid-judging.');
+await sleep(1500);
+const mid = state(id);
+check(
+	'the submission goes back on the queue',
+	mid.state === 'queued' || mid.state === 'judging',
+	JSON.stringify(mid)
+);
+startContainer();
+console.log('Started the judge container again.');
+const done = await waitFor(id, (s) => s.state === 'done', 'a verdict');
+check(
+	'it gets judged after the restart',
+	done.verdict === 'AC',
+	`${done.verdict} after ${((Date.now() - killedAt) / 1000).toFixed(1)} s`
+);
+check('it was taken twice', done.attempts === 2, `attempts ${done.attempts}`);
+const changes = sql(`select reason from verdict_changes where submission_id = '${id}'`);
+check('exactly one verdict in the audit log', changes.length === 1, JSON.stringify(changes));
+const tests = sql(`select count(*) n from test_results where submission_id = '${id}'`)[0].n;
+check('one result per test, none doubled', tests === 3, `${tests} rows`);
+
+// 2. Kill an idle judge, then submit: the next submission has to bring it back.
+spawnSync('docker', ['kill', '-s', 'KILL', CONTAINER], { stdio: 'ignore' });
+await sleep(1000);
+const id2 = await submit('import sys\nprint(sum(map(int, sys.stdin.read().split())))\n');
+setTimeout(startContainer, 3000);
+const t2 = Date.now();
+const done2 = await waitFor(id2, (s) => s.state === 'done', 'a verdict after an idle crash');
+check(
+	'a judge that died while idle comes back for the next submission',
+	done2.verdict === 'AC',
+	`${((Date.now() - t2) / 1000).toFixed(1)} s`
+);
+
+const failed = results.filter((r) => !r.ok).length;
+console.log(failed ? `${failed} checks failed.` : 'Every check passed.');
+process.exit(failed ? 1 : 0);

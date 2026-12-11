@@ -123,6 +123,8 @@ export const actions: Actions = {
 	},
 
 	program: async (event) => {
+		// Check who's asking before storing anything they upload.
+		await loadProblem(event.locals.db, event.locals.viewer, event.params.slug);
 		const form = await event.request.formData();
 		const role = field(form, 'role') as Role;
 		if (!ROLES.includes(role)) return fail(400, { programError: 'Pick what this program is.' });

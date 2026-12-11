@@ -197,9 +197,19 @@ async function githubProfile(token: string): Promise<Profile> {
 	};
 }
 
-/** Only allow redirects back into this site. */
+/**
+ * Only allow redirects back into this site. Browsers drop tabs and newlines from URLs and treat
+ * a backslash like a slash, so `/\t/evil.com` would leave the site. Those are refused, and the
+ * result must parse to this site's own origin.
+ */
 export function safeNext(next: string | null | undefined, fallback = '/'): string {
-	if (!next || !next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\'))
+	if (!next || !next.startsWith('/') || /[\\\x00-\x1f\x7f]/.test(next)) return fallback;
+	const base = 'https://swiftjudge.invalid';
+	try {
+		const u = new URL(next, base);
+		if (u.origin !== base) return fallback;
+		return u.pathname + u.search + u.hash;
+	} catch {
 		return fallback;
-	return next;
+	}
 }

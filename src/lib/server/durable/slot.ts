@@ -25,6 +25,11 @@ const IDLE_MS = 5 * MINUTE;
 const INACTIVITY_MS = 10 * MINUTE;
 /** Cold starts took 0.5 to 6.6 s in the spike. */
 const START_TIMEOUT_MS = 60_000;
+/** After a custom-sized container fails to start, use standard-2 for this long. */
+const FALLBACK_MS = 60 * MINUTE;
+/** 1 vCPU, 3 GiB and 6 GB (PLAN.md section 4.1). The sandbox cgroup is capped at 2560 MB. */
+const CUSTOM_INSTANCE = { vcpu: 1, memoryMib: 3072, diskMb: 6000 };
+
 /** Compiling and uploading on top of the run time limits. */
 const JOB_OVERHEAD_MS = 2 * MINUTE;
 
@@ -66,7 +71,7 @@ export class JudgeSlot extends DurableObject<Env> {
 			this.ctx.storage.kv.put('name', name);
 		}
 		if (warm) {
-			if (await this.ensureContainer()) await this.setIdleAlarm();
+			if (await this.ensureContainer(false)) await this.setIdleAlarm();
 			// Warm slots still pull any work waiting.
 		}
 		this.loop ??= this.run().finally(() => (this.loop = null));
@@ -79,7 +84,7 @@ export class JudgeSlot extends DurableObject<Env> {
 		for (;;) {
 			const h = await rooms.next(room, this.name);
 			if (!h) break;
-			if (!(await this.ensureContainer())) {
+			if (!(await this.ensureContainer(true))) {
 				// The fleet is full or the container won't start. Let another slot try.
 				await rooms.giveBack(room, h, true);
 				break;
@@ -93,7 +98,16 @@ export class JudgeSlot extends DurableObject<Env> {
 			}
 			this.ctx.storage.kv.put('lastWork', Date.now());
 		}
+		// Waiting work in another lane may take this seat now.
+		if (this.running) await fleetStub(this.env).idle(this.name);
 		await this.setIdleAlarm();
+	}
+
+	/** The fleet gave this slot's seat to a slot with work. Stop, unless work arrived meanwhile. */
+	async evicted(name: string): Promise<void> {
+		this.name ||= name;
+		if (this.loop) return;
+		await this.stopContainer('gave its seat to waiting work');
 	}
 
 	/** Judges one job. Null means the container failed, so the job went back to the queue. */
@@ -238,29 +252,43 @@ export class JudgeSlot extends DurableObject<Env> {
 		}
 	}
 
-	/** Takes a fleet seat and starts the container. False if the fleet is full or it won't start. */
-	private async ensureContainer(): Promise<boolean> {
+	/**
+	 * Takes a fleet seat and starts the container. False if the fleet is full or it won't start.
+	 * `work` means a job is in hand, which may take an idle slot's seat. Warming never does.
+	 */
+	private async ensureContainer(work: boolean): Promise<boolean> {
 		if (this.running) {
-			await fleetStub(this.env).heartbeat(this.name, maxJudges(this.env));
-			return true;
+			const fleet = fleetStub(this.env);
+			if (await fleet.acquire(this.name, maxJudges(this.env), work)) return true;
+			// The seat went to another slot and the fleet is full.
+			await this.stopContainer('lost its seat');
+			return false;
 		}
-		this.starting ??= this.start().finally(() => (this.starting = null));
+		this.starting ??= this.start(work).finally(() => (this.starting = null));
 		return this.starting;
 	}
 
-	private async start(): Promise<boolean> {
+	private async start(work: boolean): Promise<boolean> {
 		const fleet = fleetStub(this.env);
-		if (!(await fleet.acquire(this.name, maxJudges(this.env)))) {
+		if (!(await fleet.acquire(this.name, maxJudges(this.env), work))) {
 			console.warn('judge fleet is full', this.name);
 			return false;
 		}
+		let custom = false;
 		if (!this.devAgent) {
 			const c = this.container;
-			const instance =
-				(this.env.JUDGE_INSTANCE as string) === 'custom'
-					? { vcpu: 1, memoryMib: 3072, diskMb: 6000 }
-					: (this.env.JUDGE_INSTANCE as 'standard-2');
-			c.start({ image: c.images.judge, instance, enableInternet: false });
+			const failedAt = this.ctx.storage.kv.get<number>('customFailedAt') ?? 0;
+			custom =
+				(this.env.JUDGE_INSTANCE as string) === 'custom' && Date.now() - failedAt > FALLBACK_MS;
+			const instance = custom ? CUSTOM_INSTANCE : 'standard-2';
+			try {
+				c.start({ image: c.images.judge, instance, enableInternet: false });
+			} catch (e) {
+				console.error('judge container refused to start', this.name, instance, e);
+				if (custom) this.ctx.storage.kv.put('customFailedAt', Date.now());
+				await fleet.release(this.name);
+				return false;
+			}
 			this.ctx.waitUntil(
 				c
 					.monitor()
@@ -284,7 +312,9 @@ export class JudgeSlot extends DurableObject<Env> {
 			}
 			await scheduler.wait(200);
 		}
-		console.error('judge container did not start', this.name);
+		console.error('judge container did not start', this.name, custom ? 'custom size' : '');
+		// If Cloudflare won't run the custom size, the next start uses standard-2.
+		if (custom) this.ctx.storage.kv.put('customFailedAt', Date.now());
 		await this.stopContainer('did not start');
 		return false;
 	}

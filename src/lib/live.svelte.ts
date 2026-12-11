@@ -30,11 +30,11 @@ export class Ticker {
 }
 
 /**
- * A board message kept up to date over the socket. `ticketUrl` returns a fresh socket address
- * for reconnects, since each ticket works once.
+ * A board or feed message kept up to date over the socket. `ticketUrl` returns a fresh socket
+ * address for reconnects, since each ticket works once.
  */
-export class LiveBoard {
-	message = $state<LiveMessage | null>(null);
+export class LiveBoard<M extends { clock: ClockState } = LiveMessage> {
+	message = $state<M | null>(null);
 	connected = $state(false);
 	ticker = new Ticker();
 	#socket: WebSocket | null = null;
@@ -42,7 +42,7 @@ export class LiveBoard {
 	#stopped = false;
 
 	constructor(
-		initial: LiveMessage | null,
+		initial: M | null,
 		private first: string,
 		private ticketUrl: string
 	) {
@@ -77,7 +77,7 @@ export class LiveBoard {
 		};
 		ws.onmessage = (e) => {
 			if (e.data === 'pong') return;
-			const msg = JSON.parse(e.data as string) as LiveMessage;
+			const msg = JSON.parse(e.data as string) as M;
 			this.ticker.sync(msg.clock.now);
 			this.message = msg;
 		};

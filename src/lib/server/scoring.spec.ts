@@ -182,3 +182,41 @@ describe('score', () => {
 		expect(row(b, 'b').cells.p.minutes).toBeNull();
 	});
 });
+
+describe('sample tie-breaker', () => {
+	const tb = (id: string): ScoreProblem => ({ ...problem(id), sampleTieBreaker: true });
+	const teams = [team('a'), team('b')];
+	it('ranks a team that passed the samples above an otherwise tied one', () => {
+		const board = run(
+			[
+				sub('a', 'p', 10, 'WA', { samplesPassed: false }),
+				sub('b', 'p', 12, 'WA', { samplesPassed: true })
+			],
+			{},
+			{ teams, problems: [tb('p')] }
+		);
+		expect(board.rows.map((r) => [r.teamId, r.rank])).toEqual([
+			['b', 1],
+			['a', 2]
+		]);
+	});
+	it('does nothing for problems without the setting', () => {
+		const board = run(
+			[
+				sub('a', 'p', 10, 'WA', { samplesPassed: false }),
+				sub('b', 'p', 12, 'WA', { samplesPassed: true })
+			],
+			{},
+			{ teams, problems: [problem('p')] }
+		);
+		expect(board.rows.map((r) => r.rank)).toEqual([1, 1]);
+	});
+	it("doesn't count submissions hidden by the freeze", () => {
+		const board = run(
+			[sub('b', 'p', 70, 'WA', { samplesPassed: true })],
+			{ freezeAtMs: 60 * MIN },
+			{ teams, problems: [tb('p')] }
+		);
+		expect(board.rows.map((r) => r.rank)).toEqual([1, 1]);
+	});
+});
