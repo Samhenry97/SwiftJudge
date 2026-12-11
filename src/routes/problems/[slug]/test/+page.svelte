@@ -56,13 +56,10 @@
 	};
 </script>
 
-{#if data.kind !== 'standard'}
-	<p class="notice">Test runs work for standard problems only, for now.</p>
-{/if}
 {#if data.runs === null}
 	<p class="notice">
-		Test runs need a deployed build, because <code>vite dev</code> has no Durable Objects. You can still
-		save and delete solutions here.
+		Can't reach the judging queue right now, so test runs are off. In dev, start the app with
+		<code>pnpm dev</code>. You can still save and delete solutions here.
 	</p>
 {/if}
 {#if form && 'saved' in form}<p class="notice" role="status">{form.saved}</p>{/if}
@@ -246,7 +243,7 @@
 			<pre class="block">{d.compileOutput}</pre>
 		{/if}
 		{#if d.tests.length}
-			<TestResults tests={d.tests} fileBase="{base}/{d.id}" />
+			<TestResults tests={d.tests} fileBase="{base}/{d.id}" interactive={d.interactive} />
 		{/if}
 		<details>
 			<summary>Code</summary>
