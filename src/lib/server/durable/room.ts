@@ -116,9 +116,16 @@ export class ContestRoom extends DurableObject<Env> {
 	private async ready(room: string) {
 		if (!/^[A-Za-z0-9]+$/.test(room)) throw new Error(`Bad room name ${room}`);
 		if (this.room && this.room !== room) throw new Error('A room serves one contest.');
-		if (!this.room) await this.ctx.storage.put('room', room);
+		const fresh = !this.room;
 		this.room = room;
-		await this.refreshContest();
+		try {
+			await this.refreshContest();
+		} catch (e) {
+			// No such contest. Don't leave anything behind for a made-up name.
+			if (fresh) this.room = '';
+			throw e;
+		}
+		if (fresh) await this.ctx.storage.put('room', room);
 		this.loading ??= this.reload();
 		await this.loading;
 	}
@@ -229,7 +236,7 @@ export class ContestRoom extends DurableObject<Env> {
 		if (!room || room === PRACTICE_ROOM || request.headers.get('upgrade') !== 'websocket') {
 			return new Response('Not found.', { status: 404 });
 		}
-		await this.ready(room);
+		// The ticket first: a room only has tickets if the app issued them for a real contest.
 		const key = `ticket:${url.searchParams.get('t') ?? ''}`;
 		const ticket = await this.ctx.storage.get<Ticket>(key);
 		if (ticket) await this.ctx.storage.delete(key);
@@ -238,6 +245,7 @@ export class ContestRoom extends DurableObject<Env> {
 				status: 403
 			});
 		}
+		await this.ready(room);
 		const pair = new WebSocketPair();
 		const [client, server] = Object.values(pair);
 		this.ctx.acceptWebSocket(server);
