@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import adapter from '@sveltejs/adapter-cloudflare';
 import { sveltekit } from '@sveltejs/kit/vite';
-import { viteConfig } from './scripts/dev-config.js';
+import { DO_PORT, viteConfig } from './scripts/dev-config.js';
 
 export default defineConfig({
 	plugins: [
@@ -16,7 +16,12 @@ export default defineConfig({
 		})
 	],
 	// personal-site's dev server uses 5173. OAuth callbacks in dev point at this port.
-	server: { port: 5174, strictPort: true },
+	// Live board sockets go to the Durable Object Worker, as `/live` does in production.
+	server: {
+		port: 5174,
+		strictPort: true,
+		proxy: { '/live': { target: `ws://localhost:${DO_PORT}`, ws: true } }
+	},
 	// Pre-bundling SvelteKit for SSR gives route code a second copy of it, and then thrown
 	// redirect() and error() objects aren't recognised (adapter-cloudflare 8 with Kit 3.5).
 	ssr: { optimizeDeps: { exclude: ['@sveltejs/kit'] } },

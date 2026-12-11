@@ -96,7 +96,9 @@ Browser ──HTTP──▶ Worker (SvelteKit) ──▶ D1 / R2
 ```
 
 - **D1 is the record.** The contest DO holds live state in memory and rebuilds it from D1 when it wakes. If a DO restarts mid-contest, nothing is lost.
-- **WebSockets** use the hibernation API, so hundreds of idle audience sockets cost almost nothing. Each socket is tagged with its role and team, and the DO sends each one only what that role may see.
+- **WebSockets** use the hibernation API, so hundreds of idle audience sockets cost almost nothing. Each socket carries its view (staff, one team, or public for one division), and the DO sends each one only what that view may see.
+- **Sockets get in with tickets.** SvelteKit can't pass a WebSocket through, so `/live/<contest>` is answered in front of it (`src/lib/server/live.ts`, wired in by `scripts/worker-exports.js` in production and by the Durable Object Worker in dev, which Vite proxies `/live` to). That code checks nothing. The page asks the room for a one-use ticket after checking the session or audience token (`/c/<slug>/live`, `/a/<token>/live`), and the room accepts a socket only with an unused ticket from the last minute. Tickets live in the room's storage, so they survive hibernation.
+- **Board updates.** Anything that changes results, the clock, settings, teams or divisions calls the room's `changed`. The room rebuilds both boards from D1 at most once a second and sends a view only when its board changed.
 - **Judges pull work.** A free `JudgeSlot` asks the contest DO for the next job. When a submission arrives, the DO wakes idle slots, and each woken slot keeps pulling until the queue is empty. No polling loops.
 - **Leases:** every job handed out has a lease. If a slot dies mid-job, the lease runs out and the job goes back on the queue.
 - **Two lanes.** Official submissions always go first. Sample runs and test box queries use their own smaller pool, so a burst of sample runs never delays real verdicts.
@@ -339,6 +341,7 @@ Points per problem and the sample tie-breaker are optional settings. Partial sco
 - The DO keeps two boards: the judge board and the public board.
 - After the freeze time, new submissions show as pending on the public board. Teams still see their own verdicts.
 - The frozen board gets a cool frosted tint and a "Frozen at 4:00" banner.
+- The public board shows everything again once an admin unfreezes it (`contests.unfrozen_at`, on the Clock tab). The admin can freeze it again.
 - At the end an admin unfreezes at once or runs the reveal: teams are unfrozen from the bottom of the board up, one pending submission at a time, on the projector.
 
 ### 9.3 Divisions
@@ -355,7 +358,8 @@ Points per problem and the sample tie-breaker are optional settings. Partial sco
 - **Masking happens on the server.** Data sent to teams and the audience never contains real names.
 - **Login usernames are random,** not based on the team's name.
 - **IDs never contain names.** Submission and team IDs are random.
-- **Unmasking** at the end is optional, either automatic or by an admin at the awards.
+- **Unmasking** at the end is optional, either automatic when the board unfreezes (the `unmaskOnUnfreeze` setting) or by an admin at the awards (`contests.names_shown_at`, on the Clock tab).
+- **Aliases** are given out by the contest room when masking is on: random order, numbered per division prefix (`T` without one), wider than two digits past 99 teams. Admins can edit them on the Teams tab, and clearing one gets a new one.
 - **Exports:** public standings use aliases, judge exports use real names.
 
 ### 9.5 Audience view
@@ -366,7 +370,9 @@ Points per problem and the sample tie-breaker are optional settings. Partial sco
 
 ## 10. Contest clock
 
-- Contest time is wall time since start, minus pauses.
+- Contest time is wall time since start, minus pauses (`contest_pauses`). Teams can't submit while the contest is paused.
+- The start can move freely before the contest starts. After that it can only move while there are no submissions, because each submission stores its contest time. Pause or extend instead.
+- The Clock tab sets the start, the length and the freeze (as time before the end, stored as `freeze_at_ms` contest time, so an extension doesn't move it).
 - **Admins can pause, resume, extend or shift the start** before or during the contest. Every client gets the change over the WebSocket.
 - **Per-team extensions** (for accessibility) push back that team's end time only. The board treats their late solves normally.
 - **The server is the only clock.** Clients show times corrected for the gap between their clock and the server's.
@@ -414,8 +420,8 @@ IDs are random (ULIDs). Times are UTC milliseconds.
 | `email_tokens` | token_hash, account_id, purpose (confirm or reset), expires_at |
 | `activity` | id, contest_id, actor (account or contest login), action, target, details (JSON), at |
 | `sessions` | token_hash, account_id or contest_login_id, expires_at |
-| `contests` | id, slug, name, visibility (open or private), starts_at (null if permanent), duration_ms, freeze_at_ms, settings (JSON), audience_token, state |
-| `contest_pauses` | contest_id, paused_at, resumed_at |
+| `contests` | id, slug, name, visibility (open or private), starts_at (null if permanent), duration_ms, freeze_at_ms, settings (JSON), audience_token, unfrozen_at, names_shown_at, state |
+| `contest_pauses` | id, contest_id, paused_at, resumed_at (null while paused) |
 | `contest_staff` | contest_id, account_id or invited_email, role (contest admin, judge or runner) |
 | `divisions` | id, contest_id, name, alias_prefix, audience_token |
 | `teams` | id, contest_id, division_id, account_id or contest_login_id, name, affiliation, alias, seat, extension_ms |
@@ -497,7 +503,7 @@ What it got wrong, and what we do instead:
 4. **Judging.** Built on 2026-12-10. Staff test runs and kept solutions on the problem's Test tab added on 2026-12-11. The judge image passes its smoke test in local Docker (all 8 languages and every verdict), but nothing has run in Cloudflare containers yet. The board preview for rejudges waits for scoring in step 7. Contest DO queue, `JudgeSlot` pool, judge agent, comparison, verdicts, auto or hold, audit log, judge queue with claims, diff view.
 5. **Interactive and test box problems.** Built on 2026-12-11, not yet deployed. The judge agent runs interactors with transcripts and an idle limit, and runs sample runs, custom input and test box queries. The judge image passes its smoke test in local Docker. Judges see transcripts and the test box query log. Contest teams get the query form with the team side in step 8.
 6. **Practice archive.** Built on 2026-12-11, not yet deployed. Search and filters, the show tags switch, the problem page with CodeMirror, sample runs, custom input, test box queries, submissions and progress. Problems in a contest that hasn't ended stay hidden.
-7. **Live contest.** Scoring, both boards, freeze, divisions, masking, audience link, projector mode, clock controls.
+7. **Live contest.** Built on 2026-12-11, not yet deployed. Migration 0008. Tested against local D1 with sockets from Node: views, freeze, divisions, masking and clock broadcasts all behave, but nobody has looked at the board in a browser yet. Left for later: the sample tie-breaker setting isn't used in scoring yet, and boards are sent whole (about 50 to 100 KB for 300 teams), which the step 10 load test should measure. Scoring, both boards, freeze, divisions, masking, audience link, projector mode, clock controls.
 8. **Team side.** Submit, live verdicts, sample runs and custom input, clarifications, announcements, rate limits. Reuse the practice problem page's editor, sample runs and test box panel.
 9. **Contest day extras.** Problemset and login sheet PDFs, balloons and runners, rejudge with preview, reveal, exports.
 10. **Hardening.** A load test simulating 300 teams submitting at the same time in the last ten minutes. A crash test: kill a judge container mid-submission (and make the agent run out of memory) and check the submission is requeued, judged once, and the container comes back. A security review of every endpoint against section 2. A full practice contest with real people.
@@ -508,6 +514,7 @@ What it got wrong, and what we do instead:
 - One image with every toolchain, or one per language? The spike image (GCC and Python) was 470 MB and started in 0.5 to 3.5 s. Java and .NET will add a lot, so measure cold starts again once they're in.
 - Similarity check for copied code after online contests. Left out for now.
 - Teams of several people in open contests. Solo only for now.
+- Board messages are whole boards. If the load test shows they're too big for 300 teams, send changed rows only.
 - Hold off for now: a plan for venues whose internet drops mid-contest.
 
 ## 20. Decided defaults

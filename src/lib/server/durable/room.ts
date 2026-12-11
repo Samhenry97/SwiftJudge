@@ -9,7 +9,11 @@
  * The practice room also runs staff test runs (testruns.ts). Those live only in this object's
  * storage and R2, never in D1, and are deleted after an hour.
  *
- * Live updates to browsers (the board, verdicts) join this room in steps 7 and 8.
+ * Contest rooms also hold the boards (board.ts) and the live sockets (PLAN.md section 9). Any
+ * change to results, the clock or teams calls `changed`, which rebuilds the boards from D1 and
+ * sends each socket what its viewer may see. Sockets use the hibernation API, so idle ones cost
+ * almost nothing. A socket gets in with a one-use ticket from `ticket`, which the app issues
+ * after checking the session (src/routes/c/[slug]/live, src/routes/a/[token]/live).
  */
 import { DurableObject } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
@@ -63,14 +67,22 @@ import {
 	type Pools
 } from '../judging/rules.ts';
 import { slotStub } from '../judging/stubs.ts';
+import { buildBoards, messageFor, type BoardState, type View } from '../board.ts';
+import type { LiveMessage } from '../../board.ts';
+import type { ClockInput } from '../../clock.ts';
+import { loadPauses } from '../clock.ts';
 
 const MINUTE = 60_000;
+/** Changes within this long of each other go out in one broadcast. */
+const BROADCAST_MS = 1000;
+const TICKET_MS = MINUTE;
 /** How long a page waits for a run before giving up. */
 const RUN_WAIT_MS = 2 * MINUTE;
 
 type PendingRun = { job: RunJob; done: (r: RunOutcome) => void };
 
-type ContestTimes = { startsAt: number | null; durationMs: number | null; state: string };
+type ContestTimes = ClockInput & { state: string };
+type Ticket = { view: View; expires: number };
 
 export class ContestRoom extends DurableObject<Env> {
 	private queue = new JobQueue();
@@ -84,6 +96,17 @@ export class ContestRoom extends DurableObject<Env> {
 	private runs = new Map<string, PendingRun>();
 	/** Recent run times per team or account and kind, for rate limits (PLAN.md section 13). */
 	private recent = new Map<string, number[]>();
+	/** The boards, built on first use and after every change. Lost on hibernation, rebuilt. */
+	private boards: BoardState | null = null;
+	private broadcastTimer: ReturnType<typeof setTimeout> | null = null;
+	/** What each view was last sent, so unchanged boards aren't sent again. */
+	private lastSent = new Map<string, string>();
+
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(ctx, env);
+		// Browsers ping to keep sockets alive. This answers without waking the object.
+		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+	}
 
 	private get db() {
 		return getDb(this.env.DB);
@@ -110,12 +133,13 @@ export class ContestRoom extends DurableObject<Env> {
 				settings: contests.settings,
 				startsAt: contests.startsAt,
 				durationMs: contests.durationMs,
+				freezeAtMs: contests.freezeAtMs,
 				state: contests.state
 			})
 			.from(contests)
 			.where(eq(contests.id, this.room));
 		if (!c) throw new Error(`No contest ${this.room}`);
-		this.contest = c;
+		this.contest = { ...c, pauses: await loadPauses(this.db, this.room) };
 		this.pools =
 			c.state === 'closed'
 				? { judge: 0, box: 0 }
@@ -156,6 +180,126 @@ export class ContestRoom extends DurableObject<Env> {
 		this.loading = this.reload();
 		await this.loading;
 		await this.wake();
+		this.queueBroadcast();
+	}
+
+	// ---------------------------------------------------------------------------------------
+	// Boards and live sockets
+	// ---------------------------------------------------------------------------------------
+
+	/** Results, the clock, settings or teams changed. Rebuilds the boards and tells sockets. */
+	async changed(room: string): Promise<void> {
+		await this.ready(room);
+		// The clock may have moved, so warming may start at a different time.
+		await this.schedule();
+		this.queueBroadcast();
+	}
+
+	/** Rebuilds the boards now, giving teams aliases if masking is on, and tells sockets. */
+	async refreshBoards(room: string): Promise<void> {
+		await this.ready(room);
+		this.boards = await buildBoards(this.db, this.room);
+		this.queueBroadcast();
+	}
+
+	/** The board message for a page load. The caller decides the view from the session. */
+	async board(room: string, view: View): Promise<LiveMessage | null> {
+		await this.ready(room);
+		const boards = await this.currentBoards();
+		return boards && messageFor(boards, view);
+	}
+
+	/** A one-use ticket for a socket. The caller decides the view from the session. */
+	async ticket(room: string, view: View): Promise<string> {
+		await this.ready(room);
+		const now = Date.now();
+		// Kept in storage, so a ticket survives the room hibernating before the socket arrives.
+		const old = await this.ctx.storage.list<Ticket>({ prefix: 'ticket:', limit: 200 });
+		const expired = [...old].flatMap(([k, t]) => (t.expires < now ? [k] : []));
+		if (expired.length) await this.ctx.storage.delete(expired);
+		const token = randomToken();
+		await this.ctx.storage.put<Ticket>(`ticket:${token}`, { view, expires: now + TICKET_MS });
+		return token;
+	}
+
+	/** Sockets arrive here from src/lib/server/live.ts as `/live/<room>?t=<ticket>`. */
+	async fetch(request: Request): Promise<Response> {
+		const url = new URL(request.url);
+		const room = /^\/live\/([A-Za-z0-9]+)$/.exec(url.pathname)?.[1];
+		if (!room || room === PRACTICE_ROOM || request.headers.get('upgrade') !== 'websocket') {
+			return new Response('Not found.', { status: 404 });
+		}
+		await this.ready(room);
+		const key = `ticket:${url.searchParams.get('t') ?? ''}`;
+		const ticket = await this.ctx.storage.get<Ticket>(key);
+		if (ticket) await this.ctx.storage.delete(key);
+		if (!ticket || ticket.expires < Date.now()) {
+			return new Response('That link to the board has expired. Reload the page.', {
+				status: 403
+			});
+		}
+		const pair = new WebSocketPair();
+		const [client, server] = Object.values(pair);
+		this.ctx.acceptWebSocket(server);
+		server.serializeAttachment(ticket.view);
+		const boards = await this.currentBoards();
+		if (boards) server.send(JSON.stringify(messageFor(boards, ticket.view)));
+		return new Response(null, { status: 101, webSocket: client });
+	}
+
+	async webSocketMessage() {
+		// Browsers only ping, which the auto-response answers.
+	}
+
+	async webSocketClose(ws: WebSocket, code: number) {
+		try {
+			ws.close(code === 1005 ? 1000 : code, 'Closed');
+		} catch {
+			// Already closed.
+		}
+	}
+
+	private async currentBoards() {
+		if (this.room === PRACTICE_ROOM) return null;
+		this.boards ??= await buildBoards(this.db, this.room);
+		return this.boards;
+	}
+
+	private queueBroadcast() {
+		if (this.room === PRACTICE_ROOM || this.broadcastTimer) return;
+		this.broadcastTimer = setTimeout(() => {
+			this.broadcastTimer = null;
+			this.ctx.waitUntil(
+				this.broadcast().catch((e: unknown) => console.error('broadcast failed', this.room, e))
+			);
+		}, BROADCAST_MS);
+	}
+
+	private async broadcast() {
+		this.boards = await buildBoards(this.db, this.room);
+		const boards = this.boards;
+		if (!boards) return;
+		const now = Date.now();
+		const out = new Map<string, string | null>();
+		for (const ws of this.ctx.getWebSockets()) {
+			const view = ws.deserializeAttachment() as View | null;
+			if (!view) continue;
+			const key = JSON.stringify(view);
+			if (!out.has(key)) {
+				const msg = messageFor(boards, view, now);
+				// The clock's own `now` changes every time, so compare without it.
+				const same = JSON.stringify({ ...msg, clock: boards.clock });
+				out.set(key, this.lastSent.get(key) === same ? null : JSON.stringify(msg));
+				this.lastSent.set(key, same);
+			}
+			const text = out.get(key);
+			if (!text) continue;
+			try {
+				ws.send(text);
+			} catch {
+				// A closing socket. The runtime tidies it up.
+			}
+		}
 	}
 
 	/**
@@ -394,6 +538,7 @@ export class ContestRoom extends DurableObject<Env> {
 				? await finishRejudgeItem(this.db, this.env.FILES, h, r)
 				: await finishSubmission(this.db, this.env.FILES, h, r);
 		this.queue.remove(h.key);
+		if (ok && !testRunId) this.queueBroadcast();
 		return ok;
 	}
 

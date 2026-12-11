@@ -17,6 +17,8 @@ import { MAX_PACKAGE_BYTES, parsePackage } from '#lib/server/packages.ts';
 import { extensionMap, listLanguages } from '#lib/server/languages.ts';
 import { activityRow } from '#lib/server/activity.ts';
 import { field } from '#lib/server/forms.ts';
+import { env } from 'cloudflare:workers';
+import { boardChanged } from '#lib/server/live-views.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async (event) => {
@@ -112,6 +114,7 @@ export const actions: Actions = {
 				details: { version: problem.currentVersion }
 			})
 		]);
+		await boardChanged(env, contest.id);
 		return { saved: 'Added.' };
 	},
 
@@ -153,6 +156,7 @@ export const actions: Actions = {
 				details: { letter, color }
 			})
 		]);
+		await boardChanged(env, contest.id);
 		return { saved: 'Saved.' };
 	},
 
@@ -174,6 +178,7 @@ export const actions: Actions = {
 				details: { from: row.version, to: row.currentVersion }
 			})
 		]);
+		await boardChanged(env, contest.id);
 		return { saved: `${row.letter} now uses version ${row.currentVersion}.` };
 	},
 
@@ -194,6 +199,7 @@ export const actions: Actions = {
 				details: { letter: row.letter }
 			})
 		]);
+		await boardChanged(env, contest.id);
 		return { saved: 'Removed.' };
 	}
 };

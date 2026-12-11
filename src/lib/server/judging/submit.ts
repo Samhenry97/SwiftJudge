@@ -16,7 +16,9 @@ import {
 } from '../db/schema.ts';
 import { ulid } from '../ids.ts';
 import { resolveSettings, SYSTEM_DEFAULTS, type Settings } from '../../settings.ts';
-import { contestWindow, PRACTICE_ROOM, rateLimitWait } from './rules.ts';
+import { PRACTICE_ROOM, rateLimitWait } from './rules.ts';
+import { clockState, contestTimeAt, countsForBoard } from '../../clock.ts';
+import { clockOf } from '../clock.ts';
 
 export type SubmitDeps = {
 	/** Stores the source in R2 by hash. `putBlob` from blobs.ts in the app. */
@@ -97,10 +99,12 @@ export async function createSubmission(
 		return fail("That problem isn't in your division.");
 	}
 
-	const { startsAt, endsAt } = contestWindow(contest);
-	if (startsAt === null ? contest.visibility === 'private' : now < startsAt) {
+	const clock = await clockOf(db, contest);
+	const phase = clockState(clock, now).phase;
+	if (clock.startsAt === null ? contest.visibility === 'private' : phase === 'before') {
 		return fail("The contest hasn't started yet.");
 	}
+	if (phase === 'paused') return fail('The contest is paused. Submit again once it resumes.');
 
 	const settings = resolveSettings(SYSTEM_DEFAULTS, contest.settings, version.settings);
 	const [lang] = await db
@@ -132,7 +136,8 @@ export async function createSubmission(
 
 	const blob = await deps.putBlob(input.source);
 	const id = ulid(now);
-	const afterContest = endsAt !== null && now > endsAt + team.extensionMs;
+	const contestTimeMs = contestTimeAt(clock, now);
+	const afterContest = !countsForBoard(clock, contestTimeMs, team.extensionMs);
 	await db.batch([
 		db.insert(submissions).values({
 			id,
@@ -143,7 +148,7 @@ export async function createSubmission(
 			languageId: input.languageId,
 			sourceHash: blob.hash,
 			sourceSize: blob.size,
-			contestTimeMs: startsAt === null ? null : now - startsAt,
+			contestTimeMs,
 			afterContest,
 			createdAt: now
 		}),

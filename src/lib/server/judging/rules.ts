@@ -1,6 +1,7 @@
 /** Judging rules that don't touch the database, so they're easy to test. */
 import { isVerdict, PUBLISHABLE_VERDICTS, type PublishableVerdict } from '../../verdicts.ts';
 import { MAX_POOL, type Settings } from '../../settings.ts';
+import { clockState, type ClockInput } from '../../clock.ts';
 
 /**
  * Whether a verdict is published straight away or held for a judge (PLAN.md section 4.5).
@@ -68,26 +69,15 @@ export function parseSlotName(name: string): { room: string; lane: Lane; index: 
 	return { room: m[1], lane: m[2] as Lane, index: Number(m[3]) };
 }
 
-/** A contest's start and end, when it has them. Pauses arrive with the clock in step 7. */
-export function contestWindow(c: { startsAt: number | null; durationMs: number | null }) {
-	if (c.startsAt === null) return { startsAt: null, endsAt: null };
-	return {
-		startsAt: c.startsAt,
-		endsAt: c.durationMs === null ? null : c.startsAt + c.durationMs
-	};
-}
-
 /**
- * Whether the pool should be warm now: from a couple of minutes before the start to the end.
- * Permanent contests (no start) start judges on demand instead.
+ * Whether the pool should be warm now: from a couple of minutes before the start to the end,
+ * pauses included. Permanent contests (no start) start judges on demand instead.
  */
-export function shouldWarm(
-	c: { startsAt: number | null; durationMs: number | null },
-	now: number
-): boolean {
-	const { startsAt, endsAt } = contestWindow(c);
-	if (startsAt === null || endsAt === null) return false;
-	return now >= startsAt - 2 * 60_000 && now < endsAt;
+export function shouldWarm(c: ClockInput, now: number): boolean {
+	if (c.startsAt === null || c.durationMs === null) return false;
+	const s = clockState(c, now);
+	if (s.phase === 'before') return now >= c.startsAt - 2 * 60_000;
+	return s.phase === 'running' || s.phase === 'paused';
 }
 
 /**

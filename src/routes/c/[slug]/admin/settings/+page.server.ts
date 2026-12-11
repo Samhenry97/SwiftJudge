@@ -6,6 +6,8 @@ import { listLanguages } from '#lib/server/languages.ts';
 import { contestSettingsFromForm } from '#lib/server/settings-form.ts';
 import { activityRow } from '#lib/server/activity.ts';
 import { SYSTEM_DEFAULTS, parseContestSettings } from '#lib/settings.ts';
+import { env } from 'cloudflare:workers';
+import { boardChanged } from '#lib/server/live-views.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async (event) => {
@@ -49,6 +51,7 @@ export const actions: Actions = {
 				target: changed.join(', ')
 			})
 		]);
+		await boardChanged(env, contest.id);
 		return { saved: 'Saved.' };
 	}
 };

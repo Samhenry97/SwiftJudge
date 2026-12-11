@@ -10,6 +10,7 @@ import {
 	listRejudges
 } from '#lib/server/judging/review.ts';
 import { pokeRoom } from '#lib/server/judging/stubs.ts';
+import { boardChanged } from '#lib/server/live-views.ts';
 import { field } from '#lib/server/forms.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -94,7 +95,9 @@ export const actions: Actions = {
 		const { contest } = await loadContest(event, event.params.slug, 'manage');
 		const id = field(await event.request.formData(), 'id', 40);
 		const r = await applyRejudge(event.locals.db, event.locals.viewer!, contest.id, id);
-		return r.ok ? { done: 'Applied.' } : fail(400, { error: r.error });
+		if (!r.ok) return fail(400, { error: r.error });
+		await boardChanged(env, contest.id);
+		return { done: 'Applied.' };
 	},
 
 	discard: async (event) => {

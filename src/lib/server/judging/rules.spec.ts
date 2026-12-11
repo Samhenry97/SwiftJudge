@@ -52,11 +52,14 @@ describe('pools and slots', () => {
 
 describe('timing', () => {
 	it('warms two minutes before the start until the end', () => {
-		const c = { startsAt: 10 * 60_000, durationMs: 60_000 };
+		const c = { startsAt: 10 * 60_000, durationMs: 60_000, freezeAtMs: null, pauses: [] };
 		expect(shouldWarm(c, 7 * 60_000)).toBe(false);
 		expect(shouldWarm(c, 8 * 60_000)).toBe(true);
 		expect(shouldWarm(c, 11 * 60_000)).toBe(false);
-		expect(shouldWarm({ startsAt: null, durationMs: null }, 0)).toBe(false);
+		expect(shouldWarm({ ...c, startsAt: null }, 0)).toBe(false);
+		// A pause keeps the pool warm and pushes the end back.
+		const paused = { ...c, pauses: [{ pausedAt: 10.5 * 60_000, resumedAt: null }] };
+		expect(shouldWarm(paused, 30 * 60_000)).toBe(true);
 	});
 	it('says how long to wait under a rate limit', () => {
 		const rate = { count: 1, seconds: 30 };

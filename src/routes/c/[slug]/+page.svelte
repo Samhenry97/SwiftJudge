@@ -21,5 +21,8 @@
 			<a class="btn" href="/c/{data.contest.slug}/judge">Judge</a>
 		</p>
 	{/if}
-	<p class="dim">Problems, submissions and the scoreboard will show up here.</p>
+	{#if data.role || data.contest.visibility === 'open' || data.canManage}
+		<p><a class="btn" href="/c/{data.contest.slug}/board">Scoreboard</a></p>
+	{/if}
+	<p class="dim">Problems and submissions for teams arrive with the team side.</p>
 </div>
