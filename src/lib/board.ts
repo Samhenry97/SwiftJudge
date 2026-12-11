@@ -7,8 +7,8 @@ import type { ClockState } from './clock.ts';
 export type BoardProblem = {
 	id: string;
 	letter: string;
-	/** Balloon colour, #rrggbb. */
-	color: string | null;
+	/** Place among all the contest's problems, which picks its colour (`#lib/letters.ts`). */
+	index: number;
 	/** Division IDs that get it, or null for all. */
 	divisions: string[] | null;
 };
@@ -31,6 +31,9 @@ export type BoardRow = {
 	name: string;
 	affiliation: string | null;
 	divisionId: string | null;
+	/** Ranked after every official team, among themselves (PLAN.md section 9.6). */
+	unofficial: boolean;
+	/** Place among official teams, or among unofficial ones for an unofficial team. */
 	rank: number;
 	divisionRank: number;
 	solved: number;
@@ -124,18 +127,19 @@ export type FeedMessage = {
  * A submission as its team sees it. A held verdict looks exactly like one still being judged,
  * since "held" alone would hint at the verdict (only Presentation Error is held by default).
  */
-export function asTeamSees<S extends { state: FeedSubmission['state']; verdict: string | null }>(
-	s: S & { published: boolean }
-): Omit<S, 'published'> {
+export function asTeamSees<
+	S extends { state: FeedSubmission['state']; verdict: string | null; published: boolean }
+>(s: S): Omit<S, 'published'> {
 	const { published, ...rest } = s;
 	if (s.state !== 'done') return { ...rest, verdict: null };
 	return published ? rest : { ...rest, state: 'judging', verdict: null };
 }
 
-/** Solves and tries for each problem on a board. */
+/** Solves and tries for each problem on a board, counting official teams only. */
 export function problemStats(board: Board): Record<string, ProblemStats> {
 	const out: Record<string, ProblemStats> = {};
 	for (const row of board.rows) {
+		if (row.unofficial) continue;
 		for (const [id, cell] of Object.entries(row.cells)) {
 			if (!cell.solved && !cell.attempts) continue;
 			const s = (out[id] ??= { solved: 0, tried: 0 });

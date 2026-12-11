@@ -258,6 +258,20 @@ export class ContestRoom extends DurableObject<Env> {
 		return boards && messageFor(boards, view);
 	}
 
+	/**
+	 * A team's place on the public board, in its division if it has one, for the contest list.
+	 * Null while the board is frozen, since the frozen place isn't the real one, and for unofficial
+	 * teams, whose place is only among themselves.
+	 */
+	async standing(room: string, teamId: string): Promise<number | null> {
+		await this.ready(room);
+		const boards = await this.currentBoards();
+		if (!boards || boards.public.frozen) return null;
+		const row = boards.public.rows.find((r) => r.teamId === teamId);
+		if (!row || row.unofficial) return null;
+		return row.divisionId ? row.divisionRank : row.rank;
+	}
+
 	/** The feed message for a team page load. The caller decides the view from the session. */
 	async feed(room: string, view: View): Promise<FeedMessage | null> {
 		await this.ready(room);

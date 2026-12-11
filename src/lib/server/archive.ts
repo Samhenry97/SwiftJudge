@@ -244,3 +244,113 @@ export async function solverCount(db: Db, problemId: string): Promise<number> {
 		);
 	return Number(r?.n ?? 0);
 }
+
+/**
+ * An account's practice at a glance, for the home page: how many problems it solved and tried,
+ * its latest submissions, problems it tried and hasn't solved, and a few popular ones to try next.
+ */
+export async function practiceSummary(db: Db, accountId: string, now = Date.now()) {
+	const pinned = and(
+		eq(problemVersions.problemId, problems.id),
+		eq(problemVersions.version, problems.archiveVersion)
+	);
+	const mine = and(
+		eq(submissions.accountId, accountId),
+		sql`${submissions.contestId} is null`,
+		eq(submissions.published, true),
+		sql`${submissions.verdict} is not null`
+	);
+	const [[counts], total, recent, open, popular] = await Promise.all([
+		// Solved and tried count only problems the archive shows now, so "solved" never runs past
+		// the total. Submissions count everything.
+		db
+			.select({
+				solved: sql<number>`count(distinct case when ${submissions.verdict} = 'AC' and ${visible(now)} then ${submissions.problemId} end)`,
+				tried: sql<number>`count(distinct case when ${visible(now)} then ${submissions.problemId} end)`,
+				sent: sql<number>`count(*)`
+			})
+			.from(submissions)
+			.innerJoin(problems, eq(problems.id, submissions.problemId))
+			.where(mine),
+		archiveCount(db, now),
+		db
+			.select({
+				id: submissions.id,
+				createdAt: submissions.createdAt,
+				state: submissions.state,
+				verdict: submissions.verdict,
+				published: submissions.published,
+				slug: problems.slug,
+				title: problemVersions.title
+			})
+			.from(submissions)
+			.innerJoin(problems, eq(problems.id, submissions.problemId))
+			.innerJoin(
+				problemVersions,
+				and(
+					eq(problemVersions.problemId, submissions.problemId),
+					eq(problemVersions.version, submissions.version)
+				)
+			)
+			.where(and(eq(submissions.accountId, accountId), sql`${submissions.contestId} is null`))
+			.orderBy(desc(submissions.id))
+			.limit(5),
+		// Tried and not solved, most recently tried first.
+		db
+			.select({
+				slug: problems.slug,
+				title: problemVersions.title,
+				difficulty: problems.difficulty,
+				status: statusSql(accountId)
+			})
+			.from(problems)
+			.innerJoin(problemVersions, pinned)
+			.where(
+				and(
+					visible(now),
+					sql`exists (select 1 from ${submissions} s where s.problem_id = ${problems.id}
+						and s.account_id = ${accountId} and s.contest_id is null)`,
+					sql`${statusSql(accountId)} is not 'AC'`
+				)
+			)
+			.orderBy(
+				sql`(select max(s.created_at) from ${submissions} s where s.problem_id = ${problems.id}
+					and s.account_id = ${accountId} and s.contest_id is null) desc`
+			)
+			.limit(4),
+		listArchive(db, accountId, { hideSolved: true, sort: 'solvers' }, false, {
+			page: 1,
+			perPage: 12
+		})
+	]);
+	return {
+		solved: Number(counts?.solved ?? 0),
+		tried: Number(counts?.tried ?? 0),
+		sent: Number(counts?.sent ?? 0),
+		total,
+		recent,
+		unsolved: open.map((r) => ({ ...r, status: isVerdict(r.status) ? r.status : null })),
+		next: popular.rows
+			.filter((r) => !r.status)
+			.slice(0, 3)
+			.map(({ slug, title, difficulty, solvers }) => ({ slug, title, difficulty, solvers }))
+	};
+}
+
+export type PracticeSummary = Awaited<ReturnType<typeof practiceSummary>>;
+
+/** How many problems the archive shows now. */
+export async function archiveCount(db: Db, now = Date.now()) {
+	const [r] = await db
+		.select({ n: sql<number>`count(*)` })
+		.from(problems)
+		.innerJoin(
+			problemVersions,
+			and(
+				eq(problemVersions.problemId, problems.id),
+				eq(problemVersions.version, problems.archiveVersion)
+			)
+		)
+		.where(visible(now));
+	return Number(r?.n ?? 0);
+}

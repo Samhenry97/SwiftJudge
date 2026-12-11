@@ -29,7 +29,8 @@ export type SubmitDeps = {
 };
 
 export type SubmitResult =
-	| { ok: true; id: string; afterContest: boolean }
+	/** `cooldownS` is how long until this team can submit the problem again, 0 if they can now. */
+	| { ok: true; id: string; afterContest: boolean; cooldownS: number }
 	| { ok: false; error: string; retryAfterS?: number };
 
 const fail = (error: string, retryAfterS?: number): SubmitResult => ({
@@ -155,7 +156,8 @@ export async function createSubmission(
 		freezeVersion(db, input.problemId, cp.version, now)
 	]);
 	await deps.enqueue(contest.id, id).catch((e) => console.error('enqueue failed', id, e));
-	return { ok: true, id, afterContest };
+	const cooldownS = rateLimitWait([...recent.map((r) => r.at), now], rate, now);
+	return { ok: true, id, afterContest, cooldownS };
 }
 
 /**
@@ -226,7 +228,8 @@ export async function createPracticeSubmission(
 		freezeVersion(db, input.problemId, version, now)
 	]);
 	await deps.enqueue(PRACTICE_ROOM, id).catch((e) => console.error('enqueue failed', id, e));
-	return { ok: true, id, afterContest: false };
+	const cooldownS = rateLimitWait([...recent.map((r) => r.at), now], rate, now);
+	return { ok: true, id, afterContest: false, cooldownS };
 }
 
 /** Step 3's editor makes a new version instead of editing one that has been judged. */

@@ -189,12 +189,12 @@ sql.push(
 	`INSERT INTO divisions (id, contest_id, name, alias_prefix, audience_token) VALUES (${q(DIVS[0])}, ${q(CONTEST)}, 'High School', 'H', 'seedaudiencehigh000000000000000'), (${q(DIVS[1])}, ${q(CONTEST)}, 'College', 'C', 'seedaudiencecollege000000000000');`
 );
 [
-	['seedsum00000000000000000', 'A', '#e53935', null],
-	['seedguess000000000000000', 'B', '#1e88e5', null],
-	['seedbox0000000000000000', 'C', '#fdd835', [DIVS[1]]]
-].forEach(([id, letter, color, divs]) =>
+	['seedsum00000000000000000', 'A', null],
+	['seedguess000000000000000', 'B', null],
+	['seedbox0000000000000000', 'C', [DIVS[1]]]
+].forEach(([id, letter, divs]) =>
 	sql.push(
-		`INSERT INTO contest_problems (contest_id, problem_id, version, letter, color, divisions) VALUES (${q(CONTEST)}, ${q(id)}, 1, ${q(letter)}, ${q(color)}, ${divs ? q(JSON.stringify(divs)) : 'NULL'});`
+		`INSERT INTO contest_problems (contest_id, problem_id, version, letter, divisions) VALUES (${q(CONTEST)}, ${q(id)}, 1, ${q(letter)}, ${divs ? q(JSON.stringify(divs)) : 'NULL'});`
 	)
 );
 const teamTokens = [];

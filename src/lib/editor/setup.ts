@@ -106,8 +106,8 @@ const theme = EditorView.theme({
 	},
 	'.cm-tooltip-section:not(:first-child)': { borderTop: '1px solid var(--line)' },
 	'.cm-tooltip .cm-tooltip-arrow:before': {
-		borderTopColor: 'var(--ink)',
-		borderBottomColor: 'var(--ink)'
+		borderTopColor: 'var(--edge)',
+		borderBottomColor: 'var(--edge)'
 	},
 	'.cm-tooltip .cm-tooltip-arrow:after': {
 		borderTopColor: 'var(--surface)',

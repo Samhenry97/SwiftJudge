@@ -2,6 +2,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import Statement from '#lib/components/Statement.svelte';
 	import VerdictTag from '#lib/components/VerdictTag.svelte';
+	import ProblemAbout from '#lib/components/solve/ProblemAbout.svelte';
 	import ProblemFacts from '#lib/components/solve/ProblemFacts.svelte';
 	import SolveSplit from '#lib/components/solve/SolveSplit.svelte';
 	import ResultCard from '#lib/components/solve/ResultCard.svelte';
@@ -15,6 +16,12 @@
 	let { data, form }: PageProps = $props();
 	const p = $derived(data.problem);
 	const submitted = $derived(form && 'submitted' in form ? (form.submitted as string) : null);
+	const status = $derived.by(() => {
+		if (data.solvedId) return { solved: true as const, href: `/practice/s/${data.solvedId}` };
+		const last = data.mine[0];
+		if (!last) return null;
+		return { solved: false as const, href: `/practice/s/${last.id}`, ...last };
+	});
 	const size = (b: number) =>
 		b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`;
 </script>
@@ -22,19 +29,18 @@
 <svelte:head><title>{p.title} · Practice · SwiftJudge</title></svelte:head>
 
 <div class="wrap">
-	<p class="crumbs"><a href="/practice">Practice</a></p>
-	<h1>{p.title}</h1>
-	<ProblemFacts
-		timeMs={data.limits.timeMs}
-		memoryMb={data.limits.memoryMb}
-		kind={p.kind}
-		difficulty={p.difficulty}
-		solvers={data.solvers}
-		tags={data.tags}
-	/>
-
 	<SolveSplit>
 		{#snippet problem()}
+			<p class="crumbs"><a href="/practice">Practice</a></p>
+			<h1>{p.title}</h1>
+			<ProblemFacts
+				timeMs={data.limits.timeMs}
+				timeMode={data.limits.timeMode}
+				memoryMb={data.limits.memoryMb}
+				kind={p.kind}
+				difficulty={p.difficulty}
+				{status}
+			/>
 			<Statement html={data.statement} />
 			{#if data.attachments.length}
 				<h2>Attachments</h2>
@@ -48,9 +54,10 @@
 				</ul>
 			{/if}
 			{#if data.samples.length}
-				<h2>Samples</h2>
+				<h2 class="samples">Samples</h2>
 				<SampleList samples={data.samples} interactive={p.kind === 'interactive'} />
 			{/if}
+			<ProblemAbout tags={data.tags} solvers={data.solvers} />
 		{/snippet}
 
 		{#snippet work()}
@@ -100,7 +107,7 @@
 				<section class="mine">
 					<h2>Your submissions</h2>
 					<ul>
-						{#each data.mine as s (s.id)}
+						{#each data.mine.slice(0, 3) as s (s.id)}
 							<li>
 								<a href="/practice/s/{s.id}">{formatTime(s.createdAt)}</a>
 								<span class="dim">{s.language}</span>
@@ -108,6 +115,9 @@
 							</li>
 						{/each}
 					</ul>
+					{#if data.mine.length > 3}
+						<p><a href="/practice/submissions?problem={p.slug}">See all</a></p>
+					{/if}
 				</section>
 			{/if}
 		{/snippet}
@@ -128,6 +138,9 @@
 	}
 	.mine {
 		margin-top: 2rem;
+	}
+	.samples {
+		margin-top: 2.25rem;
 	}
 	.mine ul {
 		list-style: none;

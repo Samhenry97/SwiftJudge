@@ -9,8 +9,14 @@
 <svelte:head><title>Your submissions · Practice · SwiftJudge</title></svelte:head>
 
 <div class="wrap">
-	<p class="crumbs"><a href="/practice">Practice</a></p>
+	<p class="crumbs">
+		<a href="/practice">Practice</a>
+		{#if data.problem}· <a href="/practice/{data.problem.slug}">{data.problem.title}</a>{/if}
+	</p>
 	<h1>Your submissions</h1>
+	{#if data.problem}
+		<p class="dim">On {data.problem.title} only. <a href="/practice/submissions">Show all</a></p>
+	{/if}
 	{#if data.rows.length}
 		<div class="table-wrap">
 			<table class="table">
@@ -32,7 +38,11 @@
 				</tbody>
 			</table>
 		</div>
-		{#if data.more}<p><a href="?before={data.more}">Older</a></p>{/if}
+		{#if data.more}
+			<p>
+				<a href="?{data.problem ? `problem=${data.problem.slug}&` : ''}before={data.more}">Older</a>
+			</p>
+		{/if}
 	{:else}
 		<p class="dim">Nothing yet. <a href="/practice">Pick a problem</a> to start.</p>
 	{/if}

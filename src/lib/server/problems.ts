@@ -501,24 +501,7 @@ export const samplesFirst = <T extends { isSample: boolean }>(tests: T[]) => [
 // Contest problem sets
 // ---------------------------------------------------------------------------------------------
 
-/** Balloon colours offered by default, in order. */
-export const BALLOON_COLORS = [
-	'#e53935',
-	'#1e88e5',
-	'#43a047',
-	'#fdd835',
-	'#8e24aa',
-	'#fb8c00',
-	'#ec407a',
-	'#00acc1',
-	'#6d4c41',
-	'#ffffff',
-	'#212121',
-	'#c0ca33'
-];
-
 export const isLetter = (s: string) => /^[A-Z][A-Z0-9]{0,2}$/.test(s);
-export const isColor = (s: string) => /^#[0-9a-f]{6}$/.test(s);
 
 export async function contestProblemList(db: Db, contestId: string) {
 	return db
@@ -529,7 +512,6 @@ export async function contestProblemList(db: Db, contestId: string) {
 			currentVersion: problems.currentVersion,
 			version: contestProblems.version,
 			letter: contestProblems.letter,
-			color: contestProblems.color,
 			divisions: contestProblems.divisions,
 			title: problemVersions.title,
 			kind: problemVersions.kind,
@@ -548,8 +530,8 @@ export async function contestProblemList(db: Db, contestId: string) {
 		.orderBy(sql`length(${contestProblems.letter})`, asc(contestProblems.letter));
 }
 
-/** The next letter and colour not used in a contest. */
-export function nextSlot(used: { letter: string; color: string | null }[]) {
+/** The next letter not used in a contest. */
+export function nextSlot(used: { letter: string }[]) {
 	const letters = new Set(used.map((u) => u.letter));
 	let letter = '';
 	for (let i = 0; !letter; i++) {
@@ -559,9 +541,7 @@ export function nextSlot(used: { letter: string; color: string | null }[]) {
 				: String.fromCharCode(65 + Math.floor(i / 26) - 1) + String.fromCharCode(65 + (i % 26));
 		if (!letters.has(l)) letter = l;
 	}
-	const colors = new Set(used.map((u) => u.color));
-	const color = BALLOON_COLORS.find((c) => !colors.has(c)) ?? BALLOON_COLORS[used.length % 12];
-	return { letter, color };
+	return { letter };
 }
 
 export function addToContestRow(
@@ -569,14 +549,13 @@ export function addToContestRow(
 	contestId: string,
 	problemId: string,
 	version: number,
-	slot: { letter: string; color: string }
+	slot: { letter: string }
 ) {
 	return db.insert(contestProblems).values({
 		contestId,
 		problemId,
 		version,
 		letter: slot.letter,
-		color: slot.color,
 		divisions: null
 	});
 }

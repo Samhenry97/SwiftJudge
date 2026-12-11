@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { formatTime } from '#lib/format.ts';
+	import { rememberFilters } from '#lib/remember.svelte.ts';
 
 	type Entry = {
 		id: string;
@@ -26,6 +27,8 @@
 		showContest?: boolean;
 		filter: { action: string; actor: string };
 	} = $props();
+
+	rememberFilters(['actor']);
 
 	const olderHref = $derived.by(() => {
 		const u = new URL(page.url.href);

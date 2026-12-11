@@ -1,6 +1,6 @@
 /**
  * Pastel colours for problem letters on team pages, picked by the problem's place in the contest,
- * so A is always the first colour. Balloon colours stay for the scoreboard and real balloons.
+ * so A is always the first colour.
  */
 export const LETTER_COLORS = [
 	'#f4a09c',
@@ -19,3 +19,7 @@ export const LETTER_COLORS = [
 
 export const letterColor = (index: number) =>
 	LETTER_COLORS[((index % LETTER_COLORS.length) + LETTER_COLORS.length) % LETTER_COLORS.length];
+
+/** How a contest problem reads in lists and menus: "A: Two Sum", or what's known of it. */
+export const problemName = (letter: string | null | undefined, title: string | null | undefined) =>
+	letter && title ? `${letter}: ${title}` : (letter ?? title ?? '?');

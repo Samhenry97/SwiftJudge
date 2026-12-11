@@ -2,7 +2,8 @@
 import { env } from 'cloudflare:workers';
 import { and, eq, isNull, like } from 'drizzle-orm';
 import type { Db } from './db/index.ts';
-import { accounts, contestStaff } from './db/schema.ts';
+import { accounts, contestStaff, teams } from './db/schema.ts';
+import { boardChanged } from './live-views.ts';
 import { slugify, USERNAME_MAX, usernameProblem } from '../usernames.ts';
 
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
@@ -46,15 +47,36 @@ export async function afterSignIn(db: Db, accountId: string) {
 		await db.update(accounts).set({ isAdmin: true }).where(eq(accounts.id, a.id));
 	}
 	const invites = await db
-		.select({ id: contestStaff.id })
+		.select({ id: contestStaff.id, contestId: contestStaff.contestId })
 		.from(contestStaff)
 		.where(and(eq(contestStaff.invitedEmail, a.email), isNull(contestStaff.accountId)));
 	for (const invite of invites) {
 		// Fails if the account already has a role in that contest. The invite then stays unclaimed.
-		await db
+		const claimed = await db
 			.update(contestStaff)
 			.set({ accountId: a.id })
 			.where(eq(contestStaff.id, invite.id))
-			.catch(() => {});
+			.then(() => true)
+			.catch(() => false);
+		if (claimed) await staffTeamUnofficial(db, invite.contestId, a.id);
 	}
+}
+
+/**
+ * Staff can't compete in their own contest, so a team the account already has there becomes
+ * unofficial (PLAN.md section 9.6).
+ */
+export async function staffTeamUnofficial(db: Db, contestId: string, accountId: string) {
+	const r = await db
+		.update(teams)
+		.set({ unofficial: true })
+		.where(
+			and(
+				eq(teams.contestId, contestId),
+				eq(teams.accountId, accountId),
+				eq(teams.unofficial, false)
+			)
+		)
+		.run();
+	if (r.meta.changes) await boardChanged(env, contestId);
 }

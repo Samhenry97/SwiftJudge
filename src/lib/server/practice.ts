@@ -101,7 +101,7 @@ export async function practicePage(
 	showTags: boolean
 ) {
 	const { problem, version, settings } = p;
-	const [problemFiles, samples, langs, tagRows, solvers, mine] = await Promise.all([
+	const [problemFiles, samples, langs, tagRows, solvers, mine, firstAc] = await Promise.all([
 		getFiles(db, problem.id, version.version),
 		loadSamples(db, p),
 		practiceLanguages(db, settings),
@@ -127,6 +127,23 @@ export async function practicePage(
 					)
 					.orderBy(desc(submissions.id))
 					.limit(20)
+			: Promise.resolve([]),
+		// Its own query, so an old solve still counts once it drops out of the recent list.
+		accountId
+			? db
+					.select({ id: submissions.id })
+					.from(submissions)
+					.where(
+						and(
+							eq(submissions.problemId, problem.id),
+							eq(submissions.accountId, accountId),
+							isNull(submissions.contestId),
+							eq(submissions.state, 'done'),
+							eq(submissions.verdict, 'AC')
+						)
+					)
+					.orderBy(asc(submissions.id))
+					.limit(1)
 			: Promise.resolve([])
 	]);
 	let testbox = null;
@@ -152,7 +169,11 @@ export async function practicePage(
 			.map((f) => ({ name: f.name, size: f.size })),
 		version: version.version,
 		samples,
-		limits: { timeMs: settings.timeLimitMs, memoryMb: settings.memoryLimitMb },
+		limits: {
+			timeMs: settings.timeLimitMs,
+			timeMode: settings.timeLimitMode,
+			memoryMb: settings.memoryLimitMb
+		},
 		languages: langs.map((l) => ({
 			id: l.id,
 			name: l.name,
@@ -165,6 +186,8 @@ export async function practicePage(
 		tags: tagRows.map((t) => t.name),
 		solvers,
 		mine,
+		/** Your first accepted submission, if you've solved it. */
+		solvedId: firstAc[0]?.id ?? null,
 		testbox
 	};
 }

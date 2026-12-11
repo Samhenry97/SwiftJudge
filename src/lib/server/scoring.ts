@@ -12,6 +12,9 @@
  * The sample tie-breaker (section 5) comes last: among teams still tied, more problems with a
  * counted submission that passed every sample ranks higher. Only problems with the setting on
  * count it.
+ *
+ * Unofficial teams (section 9.6) come after every official team and rank among themselves. They
+ * never take a first solve.
  */
 import type { Board, BoardProblem, BoardRow, Cell } from '../board.ts';
 
@@ -20,6 +23,7 @@ export type ScoreTeam = {
 	name: string;
 	affiliation: string | null;
 	divisionId: string | null;
+	unofficial?: boolean;
 };
 
 export type ScoreProblem = BoardProblem & {
@@ -167,6 +171,7 @@ export function score(
 			name: t.name,
 			affiliation: t.affiliation,
 			divisionId: t.divisionId,
+			unofficial: !!t.unofficial,
 			rank: 0,
 			divisionRank: 0,
 			solved: 0,
@@ -187,12 +192,12 @@ export function score(
 			row.score += p.points;
 			row.penalty += r.penalty;
 			row.lastSolve = Math.max(row.lastSolve, r.solve.at);
-			solves.push({ row, problemId: p.id, at: r.solve.at });
+			if (!t.unofficial) solves.push({ row, problemId: p.id, at: r.solve.at });
 		}
 		return row;
 	});
 
-	// First solves, overall and per division. Ties share the honour.
+	// First solves, overall and per division, among official teams. Ties share the honour.
 	const firsts = new Map<string, number>();
 	for (const s of solves) {
 		for (const k of [s.problemId, `${s.problemId}/${s.row.divisionId}`]) {
@@ -206,17 +211,25 @@ export function score(
 	}
 
 	const keys = new Map(input.teams.map((t) => [t.id, input.order(t)]));
-	rows.sort((a, b) => better(a, b) || keys.get(a.teamId)!.localeCompare(keys.get(b.teamId)!, 'en'));
-	assignRanks(rows, 'rank');
-	const byDivision = new Map<string | null, Scored[]>();
-	for (const r of rows) byDivision.set(r.divisionId, [...(byDivision.get(r.divisionId) ?? []), r]);
-	for (const list of byDivision.values()) assignRanks(list, 'divisionRank');
+	rows.sort(
+		(a, b) =>
+			Number(a.unofficial) - Number(b.unofficial) ||
+			better(a, b) ||
+			keys.get(a.teamId)!.localeCompare(keys.get(b.teamId)!, 'en')
+	);
+	const groups = new Map<string, Scored[]>();
+	const add = (k: string, r: Scored) => groups.set(k, [...(groups.get(k) ?? []), r]);
+	for (const r of rows) add(`${r.unofficial}`, r);
+	for (const list of groups.values()) assignRanks(list, 'rank');
+	groups.clear();
+	for (const r of rows) add(`${r.unofficial}/${r.divisionId}`, r);
+	for (const list of groups.values()) assignRanks(list, 'divisionRank');
 
 	return {
-		problems: input.problems.map(({ id, letter, color, divisions }) => ({
+		problems: input.problems.map(({ id, letter, index, divisions }) => ({
 			id,
 			letter,
-			color,
+			index,
 			divisions
 		})),
 		divisions: input.divisions,

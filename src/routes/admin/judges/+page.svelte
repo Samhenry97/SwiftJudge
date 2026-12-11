@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dev } from '$app/environment';
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import JudgeTable from '#lib/components/JudgeTable.svelte';
@@ -41,8 +42,13 @@
 					<span>Most judges at once</span>
 					<input name="cap" inputmode="numeric" required value={fleet.cap} />
 					<small>
-						Up to {fleet.ceiling}, the hard limit in <span class="mono">wrangler.jsonc</span>. 0
-						stops all judging.
+						{#if dev}
+							Up to {fleet.ceiling}. Dev mode runs one judge in local Docker, whatever
+							<span class="mono">wrangler.jsonc</span> says.
+						{:else}
+							Up to {fleet.ceiling}, the hard limit in <span class="mono">wrangler.jsonc</span>.
+						{/if}
+						0 stops all judging.
 					</small>
 				</label>
 				<label class="field">

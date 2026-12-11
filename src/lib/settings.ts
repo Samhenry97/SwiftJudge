@@ -54,6 +54,8 @@ export interface ContestOnlySettings {
 	maskNames: boolean;
 	/** Show real names once the public board unfreezes, without an admin doing it. */
 	unmaskOnUnfreeze: boolean;
+	/** Show unofficial teams below the official ones on the public board (section 9.6). */
+	showUnofficial: boolean;
 	/** Locks the audience projector to a colour mode. */
 	projectorTheme: 'auto' | 'light' | 'dark';
 	/** Judge containers per lane (PLAN.md section 3). */
@@ -106,6 +108,7 @@ export const SYSTEM_DEFAULTS: Settings = {
 	showTags: false,
 	maskNames: false,
 	unmaskOnUnfreeze: false,
+	showUnofficial: true,
 	projectorTheme: 'auto',
 	pools: { judge: 8, box: 2 },
 	warm: { judge: null, box: null, leadMinutes: 5 },
@@ -302,6 +305,7 @@ export function parseContestSettings(input: unknown): Parsed<ContestOverrides> {
 	if (typeof input.showTags === 'boolean') out.showTags = input.showTags;
 	if (typeof input.maskNames === 'boolean') out.maskNames = input.maskNames;
 	if (typeof input.unmaskOnUnfreeze === 'boolean') out.unmaskOnUnfreeze = input.unmaskOnUnfreeze;
+	if (typeof input.showUnofficial === 'boolean') out.showUnofficial = input.showUnofficial;
 	if (input.projectorTheme !== undefined) {
 		if (['auto', 'light', 'dark'].includes(input.projectorTheme as string)) {
 			out.projectorTheme = input.projectorTheme as Settings['projectorTheme'];

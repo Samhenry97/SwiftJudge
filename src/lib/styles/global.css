@@ -25,6 +25,8 @@
 	--text-dim: light-dark(#4b5f63, var(--cream-dim));
 	--ink: light-dark(var(--teal-900), var(--teal-950));
 	--line: light-dark(#d8d1bd, #2a5560);
+	/* Outlines. Dark mode needs a lighter edge than the shadow, or borders vanish into the page. */
+	--edge: light-dark(var(--teal-900), #3f6f7a);
 
 	/* Accent: leaf green */
 	--accent: light-dark(#2e7a45, #86c28f);
@@ -56,9 +58,18 @@
 
 	/* Shapes */
 	--outline-w: 1.5px;
-	--outline: var(--outline-w) solid var(--ink);
+	--outline: var(--outline-w) solid var(--edge);
 	--radius: 8px;
 	--shadow: 2px 2px 0 var(--ink);
+	/*
+	 * Depth. Cards get a faint top-to-bottom shade, and every page a soft glow under the header.
+	 * Both stay behind the hard outlines and shadows, never instead of them.
+	 */
+	--shade-top: light-dark(#ffffff, #1c414a);
+	--shade-bottom: light-dark(#fbf9f3, var(--teal-800));
+	--glow: light-dark(rgb(134 194 143 / 0.22), rgb(134 194 143 / 0.12));
+	--surface-shade: linear-gradient(180deg, var(--shade-top), var(--shade-bottom) 70%);
+	--page-glow: radial-gradient(60rem 26rem at 30% -8rem, var(--glow), transparent 70%);
 
 	/* Type */
 	--font-display: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', system-ui, sans-serif;
@@ -90,7 +101,9 @@ body {
 	min-height: 100dvh;
 	display: flex;
 	flex-direction: column;
-	background: var(--bg);
+	background:
+		var(--page-glow) no-repeat,
+		var(--bg);
 	color: var(--text);
 	font-family: var(--font-body);
 	font-size: 1rem;
@@ -157,8 +170,7 @@ pre,
  */
 :root:has(.solve-layout) {
 	--content: 112rem;
-}
-.narrow {
+}.narrow {
 	max-width: 26rem;
 }
 /* Long text keeps the page's left edge but stops at a readable line length. */
@@ -172,7 +184,7 @@ pre,
 
 /* Panels */
 .card {
-	background: var(--surface);
+	background: var(--surface-shade), var(--surface);
 	border: var(--outline);
 	border-radius: var(--radius);
 	box-shadow: var(--shadow);
@@ -222,6 +234,10 @@ pre,
 .btn.small {
 	padding: 0.25rem 0.6rem;
 	font-size: 0.85rem;
+}
+/* Header sign-in button, sized to match the theme toggle. */
+.btn.sign-in {
+	height: 2.25rem;
 }
 .btn.wide {
 	width: 100%;
@@ -339,7 +355,7 @@ textarea::placeholder {
 
 /*
  * Page tabs. The current tab is raised onto the surface colour with an accent bar along its
- * top, because the ink outline alone barely shows against the dark background.
+ * top, so it stands out from the other tabs in both modes.
  */
 .tabs {
 	display: flex;
@@ -369,9 +385,35 @@ textarea::placeholder {
 .tabs a[aria-current='page'] {
 	color: var(--text);
 	background: var(--surface);
-	border-color: var(--ink);
+	border-color: var(--edge);
 	border-bottom: var(--outline-w) solid var(--surface);
 	box-shadow: inset 0 3px 0 var(--accent);
+}
+
+/* The second row of tabs, under a contest's Judge and Manage tabs. */
+.subtabs {
+	display: flex;
+	gap: 0.25rem;
+	margin: -0.5rem 0 1.5rem;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.subtabs a {
+	padding: 0.3rem 0.75rem;
+	border-radius: 999px;
+	color: var(--text-dim);
+	text-decoration: none;
+	font-weight: 600;
+	font-size: 0.92rem;
+	white-space: nowrap;
+}
+.subtabs a:hover {
+	color: var(--text);
+	background: var(--surface-sunk);
+}
+.subtabs a[aria-current='page'] {
+	color: var(--text);
+	background: color-mix(in srgb, var(--accent) 18%, var(--surface));
 }
 
 /* Small labels: roles, states, verdicts */
@@ -383,6 +425,16 @@ textarea::placeholder {
 	font-size: 0.8rem;
 	font-weight: 600;
 	white-space: nowrap;
+}
+
+/* Problem topics. Quieter than .tag, which marks states. Topics are reading material. */
+.topic {
+	padding: 0.05rem 0.45rem;
+	border-radius: 999px;
+	font-size: 0.8rem;
+	white-space: nowrap;
+	color: var(--text-dim);
+	background: color-mix(in srgb, var(--text-dim) 13%, transparent);
 }
 
 .sr-only {

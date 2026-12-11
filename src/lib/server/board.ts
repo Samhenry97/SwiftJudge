@@ -186,7 +186,8 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 					affiliation: teams.affiliation,
 					alias: teams.alias,
 					divisionId: teams.divisionId,
-					extensionMs: teams.extensionMs
+					extensionMs: teams.extensionMs,
+					unofficial: teams.unofficial
 				})
 				.from(teams)
 				.where(eq(teams.contestId, contestId)),
@@ -199,7 +200,6 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 				.select({
 					id: contestProblems.problemId,
 					letter: contestProblems.letter,
-					color: contestProblems.color,
 					divisions: contestProblems.divisions,
 					settings: problemVersions.settings
 				})
@@ -212,7 +212,7 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 					)
 				)
 				.where(eq(contestProblems.contestId, contestId))
-				.orderBy(contestProblems.letter),
+				.orderBy(sql`length(${contestProblems.letter})`, contestProblems.letter),
 			db
 				.select({
 					id: submissions.id,
@@ -265,12 +265,12 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 		freezeAtMs: c.freezeAtMs,
 		pauses
 	};
-	const problems = probs.map((p) => {
+	const problems = probs.map((p, index) => {
 		const s = resolveSettings(SYSTEM_DEFAULTS, c.settings, p.settings);
 		return {
 			id: p.id,
 			letter: p.letter,
-			color: p.color,
+			index,
 			divisions: p.divisions,
 			points: s.points,
 			queryPenaltyMinutes: s.testbox.queryPenaltyMinutes,
@@ -285,14 +285,16 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 		id: t.id,
 		name: t.name,
 		affiliation: t.affiliation,
-		divisionId: t.divisionId
+		divisionId: t.divisionId,
+		unofficial: t.unofficial
 	}));
 	const shown: ScoreTeam[] = masked
 		? teamList.map((t) => ({
 				id: t.id,
 				name: t.alias ?? 'Team',
 				affiliation: null,
-				divisionId: t.divisionId
+				divisionId: t.divisionId,
+				unofficial: t.unofficial
 			}))
 		: real;
 	const common = {
@@ -395,6 +397,18 @@ export function feedFor(state: BoardState, view: View, now = Date.now()): FeedMe
 	return msg;
 }
 
+/**
+ * The public board as teams and the audience see it. With `showUnofficial` off, unofficial teams
+ * are left out, except a team's own row.
+ */
+function publicBoard(state: BoardState, selfTeamId: string | null = null): Board {
+	if (state.settings.showUnofficial) return state.public;
+	return {
+		...state.public,
+		rows: state.public.rows.filter((r) => !r.unofficial || r.teamId === selfTeamId)
+	};
+}
+
 /** Only the rows and problems a division's board shows. */
 function forDivision(board: Board, divisionId: string | null): Board {
 	if (!divisionId) return board;
@@ -410,18 +424,18 @@ function forDivision(board: Board, divisionId: string | null): Board {
 export function messageFor(state: BoardState, view: View, now = Date.now()): LiveMessage {
 	const clock = clockState(state.clock, now);
 	if (view.kind === 'staff') {
-		return { type: 'board', board: state.public, judgeBoard: state.judge, clock };
+		return { type: 'board', board: publicBoard(state), judgeBoard: state.judge, clock };
 	}
 	if (view.kind === 'team') {
 		const name = state.teamNames.get(view.teamId);
 		return {
 			type: 'board',
-			board: state.public,
+			board: publicBoard(state, view.teamId),
 			clock,
 			self: name === undefined ? undefined : { teamId: view.teamId, name }
 		};
 	}
-	return { type: 'board', board: forDivision(state.public, view.divisionId), clock };
+	return { type: 'board', board: forDivision(publicBoard(state), view.divisionId), clock };
 }
 
 /** What a socket gets: the board, or for team pages the feed. */

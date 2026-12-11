@@ -5,6 +5,7 @@
 	import SuccessRate from '#lib/components/SuccessRate.svelte';
 	import VerdictTag from '#lib/components/VerdictTag.svelte';
 	import { DIFFICULTY_LEVELS, DIFFICULTY_NAMES } from '#lib/difficulty.ts';
+	import { rememberFilters } from '#lib/remember.svelte.ts';
 	import { enhance } from '$app/forms';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -18,6 +19,8 @@
 	const tagOptions = $derived(data.tags.map((t) => ({ value: t.slug, label: t.name })));
 
 	let form: HTMLFormElement;
+
+	rememberFilters(['q']);
 
 	/** Filters apply as soon as they change, through the URL, so a filtered list can be shared. */
 	function apply() {
@@ -79,7 +82,7 @@
 		</div>
 	</div>
 	<p class="dim">
-		Problems from past contests. Your submissions here don't count toward any contest.
+		Problems from past contests.
 		{#if !data.signedIn}<a href="/signin?next=/practice">Sign in</a> to submit and track what you've solved.{/if}
 	</p>
 
@@ -157,7 +160,7 @@
 
 	{#if data.problems.length}
 		<div class="table-wrap">
-			<table class="table">
+			<table class="table problems">
 				<thead>
 					<tr>
 						{@render sortable('title', 'Problem')}
@@ -172,13 +175,16 @@
 				<tbody>
 					{#each data.problems as p (p.id)}
 						<tr>
-							<td><a href="/practice/{p.slug}">{p.title}</a></td>
+							<td><a class="title" href="/practice/{p.slug}">{p.title}</a></td>
 							{#if data.showTags}<td>
 									<span class="tags">
 										{#each p.tags as t (t)}<span class="topic">{t}</span>{/each}
 									</span>
 								</td>{/if}
-							<td>{KIND[p.kind]}</td>
+							<!-- Most problems are standard, so only the unusual kinds get a label. -->
+							<td>
+								{#if p.kind !== 'standard'}<span class="kind">{KIND[p.kind]}</span>{/if}
+							</td>
 							<td>
 								{#if p.difficulty}<DifficultyMeter level={p.difficulty} showName={false} />{/if}
 							</td>
@@ -216,6 +222,30 @@
 {/snippet}
 
 <style>
+	.problems tbody tr {
+		transition: background 120ms ease;
+	}
+	.problems tbody tr:hover {
+		background: var(--surface-sunk);
+	}
+	.title {
+		color: var(--text);
+		font-weight: 600;
+		text-decoration: none;
+	}
+	.title:hover {
+		color: var(--accent);
+		text-decoration: underline;
+	}
+	.kind {
+		padding: 0.05rem 0.45rem;
+		border-radius: 999px;
+		font-size: 0.8rem;
+		font-weight: 600;
+		white-space: nowrap;
+		color: var(--sky);
+		background: color-mix(in srgb, var(--sky) 14%, transparent);
+	}
 	.head {
 		display: flex;
 		justify-content: space-between;
@@ -250,15 +280,6 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.3rem;
-	}
-	/* Quieter than the global .tag, which marks states. Topics are reading material. */
-	.topic {
-		padding: 0.05rem 0.45rem;
-		border-radius: 999px;
-		font-size: 0.8rem;
-		white-space: nowrap;
-		color: var(--text-dim);
-		background: color-mix(in srgb, var(--text-dim) 13%, transparent);
 	}
 	.sort {
 		display: inline-flex;

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { problemsFor, rowsFor, type Board, type BoardRow, type Cell } from '#lib/board.ts';
 	import { formatHm, type ClockState } from '#lib/clock.ts';
+	import { letterColor } from '#lib/letters.ts';
 
 	let {
 		board,
@@ -76,14 +77,19 @@
 					<th class="num-col" scope="col">{board.permanent ? 'Tries' : 'Time'}</th>
 					{#each problems as p (p.id)}
 						<th class="prob" scope="col">
-							<span class="dot" style:background={p.color ?? 'transparent'}></span>{p.letter}
+							<span class="dot" style:background={letterColor(p.index)}></span>{p.letter}
 						</th>
 					{/each}
 				</tr>
 			</thead>
 			<tbody>
-				{#each rows as r (r.teamId)}
-					<tr class:self={r.teamId === selfTeamId}>
+				{#each rows as r, i (r.teamId)}
+					{#if r.unofficial && !rows[i - 1]?.unofficial}
+						<tr class="divider">
+							<th colspan={4 + problems.length} scope="rowgroup">Unofficial</th>
+						</tr>
+					{/if}
+					<tr class:self={r.teamId === selfTeamId} class:unofficial={r.unofficial}>
 						<td class="rank num">{rankOf(r)}</td>
 						<th class="team" scope="row">
 							<span class="name">{r.name}</span>
@@ -129,7 +135,11 @@
 		background: color-mix(in srgb, var(--sky) 18%, var(--surface));
 		font-weight: 600;
 	}
+	/* As wide as the teams and problems need, so the numbers sit next to the names. The projector
+	view fills the screen. */
 	.scroll {
+		width: fit-content;
+		max-width: 100%;
 		overflow-x: auto;
 		border: var(--outline);
 		border-radius: var(--radius);
@@ -141,6 +151,11 @@
 	}
 	table {
 		border-collapse: collapse;
+	}
+	.large .scroll {
+		width: auto;
+	}
+	.large table {
 		width: 100%;
 	}
 	th,
@@ -169,11 +184,31 @@
 		font-weight: 600;
 		min-width: 12rem;
 	}
-	.team .name {
-		display: block;
+	.divider th {
+		padding: 0.5rem 0.75rem 0.4rem;
+		border-top: 2px solid var(--edge);
+		background: var(--surface-2);
+		color: var(--text-dim);
+		font-size: 0.8em;
+		font-weight: 700;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
 	}
+	.unofficial .rank {
+		font-style: italic;
+		opacity: 0.7;
+	}
+	.team .name,
 	.aff {
 		display: block;
+		max-width: 22rem;
+		overflow-wrap: anywhere;
+	}
+	.large .team .name,
+	.large .aff {
+		max-width: none;
+	}
+	.aff {
 		font-weight: 400;
 		font-size: 0.85em;
 		color: var(--text-dim);
@@ -194,7 +229,7 @@
 		width: 0.7em;
 		height: 0.7em;
 		border-radius: 50%;
-		border: 1px solid var(--ink);
+		border: 1px solid var(--edge);
 		margin-right: 0.3em;
 		vertical-align: -0.05em;
 	}

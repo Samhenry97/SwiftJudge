@@ -30,6 +30,7 @@ const row = {
 	problemId: submissions.problemId,
 	version: submissions.version,
 	letter: contestProblems.letter,
+	title: problemVersions.title,
 	team: teams.name,
 	language: languages.name
 };
@@ -45,6 +46,13 @@ function listQuery(db: Db, where: SQL | undefined) {
 			and(
 				eq(contestProblems.contestId, submissions.contestId),
 				eq(contestProblems.problemId, submissions.problemId)
+			)
+		)
+		.leftJoin(
+			problemVersions,
+			and(
+				eq(problemVersions.problemId, submissions.problemId),
+				eq(problemVersions.version, submissions.version)
 			)
 		)
 		.where(where);

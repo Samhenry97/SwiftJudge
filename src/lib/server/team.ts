@@ -9,6 +9,7 @@ import {
 	announcements,
 	clarifications,
 	contestProblems,
+	contestStaff,
 	languages,
 	problems,
 	problemVersions,
@@ -102,7 +103,8 @@ export async function teamContext(event: RequestEvent, slug: string): Promise<Te
 		staff,
 		clock,
 		phase: clockState(clock, now).phase,
-		open: staff || (!!team && problemsOpen(contest, clock, now))
+		// Open contests show their problems to anyone once they're out. Private ones only to teams.
+		open: staff || ((!!team || contest.visibility === 'open') && problemsOpen(contest, clock, now))
 	};
 }
 
@@ -121,7 +123,6 @@ const contestProblemRows = (db: Db, contestId: string) =>
 			problem: problems,
 			version: problemVersions,
 			letter: contestProblems.letter,
-			color: contestProblems.color,
 			divisions: contestProblems.divisions
 		})
 		.from(contestProblems)
@@ -152,7 +153,6 @@ export async function visibleProblems(db: Db, ctx: TeamContext) {
 			id: r.problem.id,
 			letter: r.letter,
 			index: r.index,
-			color: r.color,
 			title: r.version.title,
 			kind: r.version.kind
 		}));
@@ -163,7 +163,7 @@ export async function contestProblem(
 	db: Db,
 	ctx: TeamContext,
 	letter: string
-): Promise<(SolveTarget & Pick<ProblemRow, 'letter' | 'color'> & { index: number }) | null> {
+): Promise<(SolveTarget & Pick<ProblemRow, 'letter'> & { index: number }) | null> {
 	if (!ctx.open) return null;
 	const rows = await contestProblemRows(db, ctx.contest.id);
 	const index = rows.findIndex((r) => r.letter === letter);
@@ -174,7 +174,6 @@ export async function contestProblem(
 		version: row.version,
 		letter: row.letter,
 		index,
-		color: row.color,
 		settings: resolveSettings(SYSTEM_DEFAULTS, ctx.contest.settings, row.version.settings)
 	};
 }
@@ -208,7 +207,7 @@ export async function problemPage(db: Db, files: R2Bucket, ctx: TeamContext, p: 
 					.where(and(eq(submissions.teamId, ctx.team.id), eq(submissions.problemId, problem.id)))
 					.orderBy(desc(submissions.id))
 					.limit(50)
-			: Promise.resolve([])
+			: null
 	]);
 	let testbox = null;
 	if (version.kind === 'testbox' && ctx.team) {
@@ -230,7 +229,11 @@ export async function problemPage(db: Db, files: R2Bucket, ctx: TeamContext, p: 
 		slug: problem.slug,
 		version: version.version,
 		samples,
-		limits: { timeMs: settings.timeLimitMs, memoryMb: settings.memoryLimitMb },
+		limits: {
+			timeMs: settings.timeLimitMs,
+			timeMode: settings.timeLimitMode,
+			memoryMb: settings.memoryLimitMb
+		},
 		languages: langs.map((l) => ({
 			id: l.id,
 			name: l.name,
@@ -242,7 +245,7 @@ export async function problemPage(db: Db, files: R2Bucket, ctx: TeamContext, p: 
 		})),
 		tags: tagRows.map((t) => t.name),
 		// The team's own verdicts show during the freeze. Held ones look like they're judging.
-		mine: mine.map(asTeamSees),
+		mine: mine?.map((s) => asTeamSees(s)) ?? [],
 		testbox
 	};
 }
@@ -419,7 +422,10 @@ export async function staffClarifications(db: Db, contestId: string) {
 		.limit(500);
 }
 
-/** A site account joins an open contest as a team of one (PLAN.md section 2). */
+/**
+ * A site account joins an open contest as a team of one (PLAN.md section 2). Site admins and the
+ * contest's staff join as unofficial teams (section 9.6).
+ */
 export async function joinContest(
 	db: Db,
 	viewer: Viewer,
@@ -429,6 +435,15 @@ export async function joinContest(
 	if (viewer.kind !== 'account') return 'Sign in with a site account to join.';
 	if (contest.visibility !== 'open') return 'Only open contests take new teams.';
 	if (contest.state === 'closed') return 'This contest is closed.';
+	const [staff] = viewer.account.isAdmin
+		? [true]
+		: await db
+				.select({ id: contestStaff.id })
+				.from(contestStaff)
+				.where(
+					and(eq(contestStaff.contestId, contest.id), eq(contestStaff.accountId, viewer.account.id))
+				)
+				.limit(1);
 	await db
 		.insert(teams)
 		.values({
@@ -436,7 +451,8 @@ export async function joinContest(
 			contestId: contest.id,
 			accountId: viewer.account.id,
 			divisionId,
-			name: viewer.account.displayName || viewer.account.username
+			name: viewer.account.displayName || viewer.account.username,
+			unofficial: !!staff
 		})
 		.onConflictDoNothing();
 	return null;

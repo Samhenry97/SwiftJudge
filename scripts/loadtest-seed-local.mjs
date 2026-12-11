@@ -75,7 +75,7 @@ for (let i = 0; i < PROBLEMS; i++) {
 		`INSERT INTO problem_tests (problem_id, version, ord, name, is_sample, input_hash, answer_hash, input_size, answer_size, interaction_hash) SELECT ${q(id)}, 1, ord, name, is_sample, input_hash, answer_hash, input_size, answer_size, interaction_hash FROM problem_tests WHERE problem_id = ${q(SOURCE)} AND version = 1;`
 	);
 	sql.push(
-		`INSERT INTO contest_problems (contest_id, problem_id, version, letter, color) VALUES (${q(CONTEST)}, ${q(id)}, 1, ${q(letter)}, '#43a047');`
+		`INSERT INTO contest_problems (contest_id, problem_id, version, letter) VALUES (${q(CONTEST)}, ${q(id)}, 1, ${q(letter)});`
 	);
 }
 

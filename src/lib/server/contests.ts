@@ -1,5 +1,5 @@
 /** Contest lists, creation and copies. */
-import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gt, inArray, lte, ne, or, sql } from 'drizzle-orm';
 import type { Db } from './db/index.ts';
 import {
 	contestPauses,
@@ -7,15 +7,18 @@ import {
 	contestStaff,
 	contests,
 	divisions,
+	submissions,
 	teams
 } from './db/schema.ts';
 import { clockState, problemsOpen, type ClockInput } from '../clock.ts';
 import { activityRow } from './activity.ts';
+import { clockOf } from './clock.ts';
 import { randomToken, ulid } from './ids.ts';
 import { offsetOf, type Paging } from './paging.ts';
 import type { AccountViewer } from './session.ts';
 import { slugify } from '../usernames.ts';
 import { field } from './forms.ts';
+import { roomStub } from './judging/stubs.ts';
 
 export const contestSummary = {
 	id: contests.id,
@@ -46,6 +49,81 @@ export async function listContests(db: Db, paging: Paging, all = false) {
 	return { rows, total: Number(count?.n ?? 0) };
 }
 
+export type ContestProgress = {
+	/** The team's problems in letter order. `index` picks the letter colour. */
+	problems: { letter: string; index: number; solved: boolean }[];
+	/** Place on the final board, in the team's division if it has one. */
+	rank: number | null;
+};
+
+/**
+ * What each joined team has solved, counting only accepted verdicts the team can see and only
+ * before the end, like the board. Places come from the contest rooms, and only for finished
+ * contests, so the list never wakes a room for a contest that's still going.
+ */
+async function teamProgress(
+	db: Db,
+	joined: { contestId: string; id: string; divisionId: string | null }[],
+	finished: Set<string>,
+	env: Env | undefined
+): Promise<Map<string, ContestProgress>> {
+	const out = new Map<string, ContestProgress>();
+	if (!joined.length) return out;
+	const contestIds = joined.map((j) => j.contestId);
+	const [probs, solves] = await Promise.all([
+		db
+			.select({
+				contestId: contestProblems.contestId,
+				problemId: contestProblems.problemId,
+				letter: contestProblems.letter,
+				divisions: contestProblems.divisions
+			})
+			.from(contestProblems)
+			.where(inArray(contestProblems.contestId, contestIds))
+			.orderBy(sql`length(${contestProblems.letter})`, asc(contestProblems.letter)),
+		db
+			.selectDistinct({ teamId: submissions.teamId, problemId: submissions.problemId })
+			.from(submissions)
+			.where(
+				and(
+					inArray(
+						submissions.teamId,
+						joined.map((j) => j.id)
+					),
+					eq(submissions.verdict, 'AC'),
+					eq(submissions.state, 'done'),
+					eq(submissions.published, true),
+					eq(submissions.afterContest, false)
+				)
+			)
+	]);
+	const solved = new Set(solves.map((s) => `${s.teamId}:${s.problemId}`));
+	const ranks = await Promise.all(
+		joined.map((j) =>
+			env && finished.has(j.contestId)
+				? roomStub(env, j.contestId)
+						.standing(j.contestId, j.id)
+						.catch(() => null)
+				: null
+		)
+	);
+	joined.forEach((j, i) => {
+		const all = probs.filter((p) => p.contestId === j.contestId);
+		out.set(j.contestId, {
+			problems: all
+				.map((p, index) => ({ ...p, index }))
+				.filter((p) => !p.divisions || (!!j.divisionId && p.divisions.includes(j.divisionId)))
+				.map((p) => ({
+					letter: p.letter,
+					index: p.index,
+					solved: solved.has(`${j.id}:${p.problemId}`)
+				})),
+			rank: ranks[i]
+		});
+	});
+	return out;
+}
+
 /** Groups by phase, then soonest start for upcoming contests and newest first for the rest. */
 const listOrder = (now: number) => [
 	sql`case
@@ -67,13 +145,23 @@ const contestId = sql.raw('"contests"."id"');
 /**
  * The home page list: open contests, plus any where this account is staff or has a team. Running
  * contests come first, then upcoming ones by start, then permanent ones, then finished and closed
- * ones. Each row says whether the account joined, its staff role, and some counts.
+ * ones. Each row says whether the account joined, its staff role, and some counts. With `mine`,
+ * only the account's own contests, open or not.
+ *
+ * Rows the account joined also get `mine`: its division's problems in letter order, whether it
+ * solved each, and, given `env`, its place once the contest is over and the board unfrozen.
  */
-export async function contestList(db: Db, accountId: string | null, paging: Paging, now: number) {
+export async function contestList(
+	db: Db,
+	accountId: string | null,
+	paging: Paging,
+	now: number,
+	{ mine = false, env }: { mine?: boolean; env?: Env } = {}
+) {
 	const open = eq(contests.visibility, 'open');
 	const where = accountId
 		? or(
-				open,
+				mine ? undefined : open,
 				inArray(
 					contests.id,
 					db
@@ -121,7 +209,7 @@ export async function contestList(db: Db, accountId: string | null, paging: Pagi
 					: [],
 				accountId
 					? db
-							.select({ contestId: teams.contestId })
+							.select({ contestId: teams.contestId, id: teams.id, divisionId: teams.divisionId })
 							.from(teams)
 							.where(and(eq(teams.accountId, accountId), inArray(teams.contestId, ids)))
 					: [],
@@ -138,27 +226,39 @@ export async function contestList(db: Db, accountId: string | null, paging: Pagi
 		: [[], [], []];
 	const roles = new Map(staff.map((st) => [st.contestId, st.role]));
 	const joinedIds = new Set(joined.map((j) => j.contestId));
-	return {
-		rows: rows.map(({ freezeAtMs, ...c }) => {
-			const clock = clockState(
+	const clocks = new Map(
+		rows.map((c) => [
+			c.id,
+			clockState(
 				{
 					startsAt: c.startsAt,
 					durationMs: c.durationMs,
-					freezeAtMs,
+					freezeAtMs: c.freezeAtMs,
 					pauses: pauses.filter((p) => p.contestId === c.id)
 				},
 				now
-			);
+			)
+		])
+	);
+	const finished = new Set(
+		rows.filter((c) => c.state === 'closed' || clocks.get(c.id)!.phase === 'over').map((c) => c.id)
+	);
+	const progress = await teamProgress(db, joined, finished, env);
+	return {
+		rows: rows.map(({ freezeAtMs, ...c }) => {
+			const clock = clocks.get(c.id)!;
 			const role = roles.get(c.id) ?? null;
+			const early = clock.phase === 'before' && !role;
 			return {
 				...c,
 				phase: clock.phase,
 				endsAt: clock.endsAt,
 				// The count would tell teams how many problems are coming, so wait for the start.
-				problems: clock.phase === 'before' && !role ? null : Number(c.problems),
+				problems: early ? null : Number(c.problems),
 				joinedCount: Number(c.joinedCount),
 				role,
-				joined: joinedIds.has(c.id)
+				joined: joinedIds.has(c.id),
+				mine: early ? null : (progress.get(c.id) ?? null)
 			};
 		}),
 		total: Number(count?.n ?? 0)
@@ -273,7 +373,6 @@ export async function duplicateContest(
 				problemId: p.problemId,
 				version: p.version,
 				letter: p.letter,
-				color: p.color,
 				divisions: p.divisions
 					? p.divisions.map((d) => divisionIds.get(d)).filter((d) => d !== undefined)
 					: null
@@ -287,4 +386,55 @@ export async function duplicateContest(
 		})
 	]);
 	return id;
+}
+
+/** Pauses can push a contest's end past its planned length. Two days covers any real one. */
+const PAUSE_SLACK_MS = 2 * 24 * 60 * 60 * 1000;
+
+/**
+ * A running contest this account competes in or staffs, so site pages can offer a way back.
+ * Starts from the few contests running now, then checks membership through the per-contest
+ * indexes, so it stays cheap enough for every page.
+ */
+export async function activeContest(db: Db, accountId: string, now: number) {
+	const rows = await db
+		.select({
+			id: contests.id,
+			slug: contests.slug,
+			name: contests.name,
+			startsAt: contests.startsAt,
+			durationMs: contests.durationMs,
+			freezeAtMs: contests.freezeAtMs
+		})
+		.from(contests)
+		.where(
+			and(
+				ne(contests.state, 'closed'),
+				lte(contests.startsAt, now),
+				gt(sql`${contests.startsAt} + ${contests.durationMs}`, now - PAUSE_SLACK_MS),
+				or(
+					exists(
+						db
+							.select({ one: sql`1` })
+							.from(teams)
+							.where(and(eq(teams.contestId, contests.id), eq(teams.accountId, accountId)))
+					),
+					exists(
+						db
+							.select({ one: sql`1` })
+							.from(contestStaff)
+							.where(
+								and(eq(contestStaff.contestId, contests.id), eq(contestStaff.accountId, accountId))
+							)
+					)
+				)
+			)
+		)
+		.orderBy(asc(contests.startsAt))
+		.limit(3);
+	for (const c of rows) {
+		const phase = clockState(await clockOf(db, c), now).phase;
+		if (phase === 'running' || phase === 'paused') return { slug: c.slug, name: c.name };
+	}
+	return null;
 }

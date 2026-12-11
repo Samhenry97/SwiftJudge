@@ -88,7 +88,7 @@
 <style>
 	.solve-layout {
 		display: grid;
-		grid-template-columns: minmax(18rem, var(--split)) 1.5rem minmax(22rem, 1fr);
+		grid-template-columns: minmax(18rem, var(--split)) 3rem minmax(22rem, 1fr);
 		align-items: stretch;
 	}
 	.problem,

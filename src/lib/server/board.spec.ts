@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { feedFor, newAliases, outgoing, type BoardState } from './board.ts';
+import { feedFor, messageFor, newAliases, outgoing, type BoardState } from './board.ts';
 import { SYSTEM_DEFAULTS } from '../settings.ts';
 
 const team = (id: string, divisionId: string | null = null, alias: string | null = null) => ({
@@ -136,6 +136,7 @@ describe('feedFor', () => {
 			name: teamId,
 			affiliation: null,
 			divisionId: null,
+			unofficial: teamId === 'u',
 			rank: 1,
 			divisionRank: 1,
 			solved: 0,
@@ -148,12 +149,43 @@ describe('feedFor', () => {
 			...s.public,
 			rows: [
 				row('a', { p1: cell(true, 2), p2: cell(false, 1) }),
-				row('b', { p1: cell(false, 3), p2: cell(false, 0, 1) })
+				row('b', { p1: cell(false, 3), p2: cell(false, 0, 1) }),
+				row('u', { p1: cell(true, 0), p2: cell(true, 0) })
 			]
 		};
 		s.judge = { ...s.public, rows: [row('b', { p2: cell(true, 0) })] };
 		const msg = feedFor(s, { kind: 'team', teamId: 'a', feed: true }, 10);
 		expect(msg.stats).toEqual({ p1: { solved: 1, tried: 2 }, p2: { solved: 0, tried: 1 } });
+	});
+	it('leaves out unofficial teams when the setting is off, except a team its own row', () => {
+		const row = (teamId: string, unofficial: boolean) => ({
+			teamId,
+			name: teamId,
+			affiliation: null,
+			divisionId: null,
+			unofficial,
+			rank: 1,
+			divisionRank: 1,
+			solved: 0,
+			score: 0,
+			penalty: 0,
+			cells: {}
+		});
+		const s = state();
+		s.public = { ...s.public, rows: [row('a', false), row('u', true), row('w', true)] };
+		s.judge = s.public;
+		const ids = (b: { rows: { teamId: string }[] }) => b.rows.map((r) => r.teamId);
+		expect(ids(messageFor(s, { kind: 'public', divisionId: null }, 10).board)).toEqual([
+			'a',
+			'u',
+			'w'
+		]);
+		s.settings = { ...SYSTEM_DEFAULTS, showUnofficial: false };
+		expect(ids(messageFor(s, { kind: 'public', divisionId: null }, 10).board)).toEqual(['a']);
+		expect(ids(messageFor(s, { kind: 'team', teamId: 'u' }, 10).board)).toEqual(['a', 'u']);
+		const staff = messageFor(s, { kind: 'staff' }, 10);
+		expect(ids(staff.board)).toEqual(['a']);
+		expect(ids(staff.judgeBoard!)).toEqual(['a', 'u', 'w']);
 	});
 	it('gives staff a count that changes when a question is answered', () => {
 		const s = state();

@@ -66,7 +66,7 @@ export const actions: Actions = {
 			{ accountId: ctx.accountId, problemId: ctx.p.problem.id, languageId, source }
 		);
 		if (!res.ok) return fail(400, { error: res.error, retryAfterS: res.retryAfterS });
-		return { submitted: res.id };
+		return { submitted: res.id, cooldownS: res.cooldownS };
 	},
 
 	run: async (event) => {

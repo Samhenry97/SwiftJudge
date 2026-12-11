@@ -65,8 +65,8 @@
 		"MAIL_FROM": "no-reply@swiftjudge.com",
 		// Site accounts with one of these confirmed emails become site admins when they sign in.
 		"ADMIN_EMAILS": "smlhnry@gmail.com",
-		// Most judge containers running at once, across every contest. 1 while judging is new.
-		"MAX_JUDGES": "1",
+		// Most judge containers running at once, across every contest.
+		"MAX_JUDGES": "16",
 		// "custom" is 1 vCPU, 3 GiB and 6 GB disk, about half the memory cost of "standard-2" (1 vCPU,
 		// 6 GiB). Cloudflare documents custom sizes for this scheduling policy. If one ever fails to
 		// start, that slot uses standard-2 for an hour (src/lib/server/durable/slot.ts).

@@ -187,6 +187,8 @@ export const teams = sqliteTable(
 		alias: text(),
 		seat: text(),
 		extensionMs: integer().notNull().default(0),
+		/** Ranked below the official teams, among themselves (PLAN.md section 9.6). */
+		unofficial: integer({ mode: 'boolean' }).notNull().default(false),
 		createdAt: now()
 	},
 	(t) => [
@@ -458,8 +460,6 @@ export const contestProblems = sqliteTable(
 		version: integer().notNull(),
 		/** "A", "B", ... Sorts the problem list. */
 		letter: text().notNull(),
-		/** Balloon colour, as #rrggbb. */
-		color: text(),
 		/** Division IDs that get this problem. Null means every division. */
 		divisions: text({ mode: 'json' }).$type<string[] | null>(),
 		addedAt: now()

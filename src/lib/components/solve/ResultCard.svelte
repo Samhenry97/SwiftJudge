@@ -240,7 +240,7 @@
 	.result {
 		margin-top: 1rem;
 		padding: 1rem 1.1rem;
-		border-color: var(--ink);
+		border-color: var(--edge);
 		transition:
 			box-shadow 300ms ease,
 			transform 300ms ease;

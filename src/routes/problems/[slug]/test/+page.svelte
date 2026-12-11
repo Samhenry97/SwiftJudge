@@ -269,7 +269,7 @@
 		width: 6rem;
 		height: 0.5rem;
 		margin-left: 0.5rem;
-		border: var(--outline-w) solid var(--ink);
+		border: var(--outline-w) solid var(--edge);
 		border-radius: 999px;
 		background: var(--surface-sunk);
 		overflow: hidden;

@@ -73,7 +73,7 @@ One team login works on several devices at once, for teams whose members are in 
 
 A contest's kind is fixed when it's created. To let anyone submit to a private contest's problems afterwards, a site admin copies it as an open contest from its Manage page, rather than opening the original and mixing strangers into its results. Copies also cover running the same contest again with new teams.
 
-- **What comes along:** settings, length, freeze, divisions (with new audience links) and the problem list with its letters, colours and pinned versions. Problems belong to the site, so nothing is duplicated, and the shared version locks because a second contest uses it.
+- **What comes along:** settings, length, freeze, divisions (with new audience links) and the problem list with its letters and pinned versions. Problems belong to the site, so nothing is duplicated, and the shared version locks because a second contest uses it.
 - **What stays:** teams, logins, staff, submissions, clarifications, announcements and pauses. The copy has no start time, so an open copy runs for good until someone schedules it on the Clock page.
 - **No early leaks:** an open copy is refused until the original's problems are already public, which means it's over or closed, or it's an open contest whose problems are out. A private copy can be made any time.
 
@@ -112,7 +112,7 @@ Browser ──HTTP──▶ Worker (SvelteKit) ──▶ D1 / R2
 - **Leases:** every job handed out has a lease. If a slot dies mid-job, the lease runs out and the job goes back on the queue.
 - **Two lanes.** Official submissions always go first. Sample runs and test box queries use their own smaller pool, so a burst of sample runs never delays real verdicts.
 - **Pool size is a contest setting,** for example 8 judge slots and 2 box slots. An admin can change it mid-contest. Warm judges start 5 minutes before the start (`warm.leadMinutes`), so nobody waits through cold starts, and stop when it ends. `warm.judge` and `warm.box` keep fewer than the whole pool warm, and the rest start on demand.
-- **A site-wide cap.** A `JudgeFleet` Durable Object counts running containers, and a slot takes a seat from it before starting one. Past the cap no new container starts and the job waits. Seats expire without a heartbeat, so a vanished slot can't hold one. A site admin sets the cap on the admin Judges tab, stored in the fleet, never above `MAX_JUDGES` in `wrangler.jsonc` (1 for now, 24 planned). Lowering it stops idle containers first, then busy ones, whose jobs go back on the queue. 0 turns judging off. The same tab sets practice's pool size (default 2) and warm count (default 0, since warm practice judges run around the clock).
+- **A site-wide cap.** A `JudgeFleet` Durable Object counts running containers, and a slot takes a seat from it before starting one. Past the cap no new container starts and the job waits. Seats expire without a heartbeat, so a vanished slot can't hold one. A site admin sets the cap on the admin Judges tab, stored in the fleet, never above `MAX_JUDGES` in `wrangler.jsonc` (16 for now). Lowering it stops idle containers first, then busy ones, whose jobs go back on the queue. 0 turns judging off. The same tab sets practice's pool size (default 2) and warm count (default 0, since warm practice judges run around the clock).
 - **Judges tabs.** The site tab shows every running container by contest, with its state, start time and instance size, and a stop button. Each contest's admin tab shows only that contest's containers, how full the site cap is, and a warning when the fleet turned one of the contest's judges away in the last 15 minutes, so its admins know to ask for a higher cap. A stopped judge starts again if work is waiting.
 - **Idle seats give way to work.** Seats remember whether their slot is idle. When the fleet is full, a slot holding a job takes an idle slot's seat, and that slot stops its container. Warming never takes a seat. Without this, a warm judge with nothing to do held the last seat while sample runs waited in the box lane forever (found in step 8 with `MAX_JUDGES` at 1).
 - **Idle judges stop.** A slot stops its container after 5 idle minutes, unless its contest is running and the pool is meant to stay warm. The container's own 10-minute inactivity timeout is a backstop.
@@ -270,7 +270,7 @@ Settings are stored as JSON on contests and problems and checked with one schema
 - **Problem package import.** Import the Kattis/ICPC problem package format (zip, up to 40 MB) with statements, samples, hidden tests, limits and checkers. Both the legacy and the 2023-07 layouts work, and LaTeX statements are roughly converted to Markdown for an editor to tidy. Export the same format.
 - **Solutions** are kept with the problem, not a version, each with the verdict it should get (accepted, wrong answer, time limit and so on). Package import keeps single-file solutions from `submissions/<verdict folder>/`, export writes them back, and staff can save more from the Test tab. Adding one never starts a new version.
 - **Test tab.** Anyone who can edit a problem can run code against every test of any of its versions, including one still being edited: pasted code, a file, or the kept solutions, one at a time or all at once. A test run isn't a submission. Nothing goes in D1, so it never locks a version, enters the audit log or touches a board. The practice room queues it behind official submissions and rejudges, in its box lane under the site-wide container cap, keeps it in Durable Object storage with failing output in R2, and deletes both after an hour. The tab shows per-test results with the diff view, flags a kept solution whose verdict doesn't match, and suggests a time limit of at least 1.5 times the slowest accepted test. Standard problems only until step 7.
-- **Contest problems** get a letter, a balloon colour and the divisions that include them.
+- **Contest problems** get a letter and the divisions that include them. Each letter gets a pastel colour from its place in the contest (A is always the first colour), used on team pages, the scoreboard and the contest list. There are no balloon colours.
 - **Tags** describe the topic, for example `graphs`, `dynamic programming` or `greedy`. Admins manage one shared tag list so the same idea doesn't end up under three spellings. Problems also get an optional difficulty (1 to 5).
 
 ### 6.1 Tags in contests
@@ -331,13 +331,16 @@ A public problem list where anyone with a site account can solve problems outsid
   - A held verdict stays on "Checking results" with a full bar, which looks the same as the moment before any verdict arrives.
 - **Clarifications:** ask about a problem or the contest in general. Answers go to the asking team or to everyone. Answers sent to everyone never show who asked. Judges have canned answers ("Read the problem statement.", "No comment."). Judges answer on the judge area's **Clarifications** tab, and the contest tabs show how many are waiting. Teams see a count of answers they haven't opened yet.
 - **Announcements** from judges show as a banner and stay in a list. A team can close the banner, and the next announcement brings it back.
-- **Team pages** live under `/c/<contest>`: the problem list, `/p/<letter>` (statement, editor, sample runs, test box, your submissions), `/submissions`, `/s/<id>` and `/clarifications`. They share one layout with the clock, tabs and banners.
+- **Team pages** live under `/c/<contest>`: the problem list, `/p/<letter>` (statement, editor, sample runs, test box, your submissions), `/submissions`, `/s/<id>` and `/clarifications`.
+- **Contest mode.** Every contest page except the login (team pages, `/board`, `/judge`, `/admin`) sits in the `(contest)` route group and shares one layout. Its header replaces the site header: contest name, team, clock, theme toggle and account menu. Below it come the contest tabs, with Judge and Manage showing their own tabs as a second row. Problem pages swap the tabs for a letter switcher. The feed socket and banners stay up across all of these pages, so staff see the clock and open clarifications while they judge or manage.
+- **Getting back to a contest.** On site pages, an account that's on a team or staff in a running contest sees a "Back to" link in the header (`activeContest` in `src/lib/server/contests.ts`). Contest logins already go straight to their contest from `/`.
 - **The feed.** Team pages don't show the board, so their socket gets a small feed instead (`FeedMessage` in `src/lib/board.ts`, about 1 KB): the clock, announcements, and for a team its own submissions and the clarifications it may see. Staff get a count of open clarifications. The room builds the feed from the same D1 read as the boards, so it costs nothing extra.
 - **Joining open contests:** a signed-in site account clicks "Join" on the contest page and becomes a team of one under its display name, picking a division if the contest has any.
 - **Countdown:** before the start, teams see a countdown and no problems.
 - **After the end:** teams can keep submitting and get verdicts, but nothing changes the board. A banner says the contest is over and that new submissions don't count, and those submissions are marked "after contest" everywhere they appear.
-- **Contest list:** the home page has one list of open contests plus, for a signed-in account, any contest it's staff on or has joined. Running contests come first, then upcoming ones by start, then permanent ones, then finished and closed ones. Each row shows "Joined" or the staff role, and a line with the problem count (hidden from non-staff before the start, since it says how many problems are coming), team count, divisions and the start or end time. Private contests never appear in public lists.
+- **Contest list:** `/contests` has one list of open contests plus, for a signed-in account, any contest it's staff on or has joined. Running contests come first, then upcoming ones by start, then permanent ones, then finished and closed ones. Each row has a line with the problem count (hidden from non-staff before the start, since it says how many problems are coming), team count, divisions and, for upcoming contests, the exact start. On the right: the staff role or "Joined", then the time ("in 3 days", a ticking "1h 12m left", "Paused", or the date once it's over). On contests you joined, once they start, there's also one pill per problem in your division, filled with its letter colour if you solved it (a "7/15" count past 12 problems), and your place, in your division if you have one, once it's over and the board is unfrozen. Places come from the contest room, and only for finished contests. Private contests never appear in public lists.
 - **Practice:** the problem archive (section 6.2) sits next to the contest list in the main navigation.
+- **Home page:** signed out, a pitch with the swift large on its dark tile, three short feature cards and the open contests that are running or coming up. Signed in, a dashboard: a banner with your name, problems solved out of the archive's total, practice submissions and your contest count, then your contests, open contests you could join, and your practice (problems you tried and haven't solved, popular ones to try next, latest submissions). Solved and tried count only problems the archive shows now. Contest logins still go straight to their contest.
 
 ## 9. Scoreboard
 
@@ -389,6 +392,16 @@ Points per problem and the sample tie-breaker are optional settings. Partial sco
 - Shows the public board only, always frozen during the freeze, always masked if masking is on.
 - Projector mode: full screen, large type, auto-scrolls long boards. An admin can lock the projector to light or dark mode.
 
+### 9.6 Unofficial teams
+
+Staff can solve during their own contest without pushing real teams down. A team marked unofficial (`teams.unofficial`) still shows on the board, but below everyone else:
+
+- **Placement:** official teams come first with their usual ranks. Under them a labelled "Unofficial" divider starts a second section, where unofficial teams are ranked 1, 2, 3 among themselves by the same rules. Their ranks are muted, so a 1 there doesn't read as first place. Each division's board has its own unofficial section.
+- **Who's unofficial:** a site admin or one of the contest's staff who joins an open contest. A team the account already has also becomes unofficial when the account is added as staff or claims a staff invite. Admins can switch any team on the Teams tab, for example a guest team, a staff member using a private contest's team login, or a runner who should compete after all.
+- **Same rules otherwise:** they freeze, get aliases when masking is on, and are revealed like any other team. The reveal works up from the bottom, so their section goes first.
+- **They don't count:** no first solves, no part in the problem stats teams see, no place on the contest list, and no balloons.
+- **Setting:** "Show unofficial teams on the public board" (`showUnofficial`), on by default. When it's off, teams and the audience don't see them, but an unofficial team still sees its own row. Staff always see them on the judge board.
+
 ## 10. Contest clock
 
 - Contest time is wall time since start, minus pauses (`contest_pauses`). Teams can't submit while the contest is paused.
@@ -400,7 +413,7 @@ Points per problem and the sample tie-breaker are optional settings. Partial sco
 
 ## 11. Balloons
 
-- Each team's first solve of a problem creates a delivery: team (alias and seat), problem letter, balloon colour, and a flag if it's the first solve overall.
+- Each team's first solve of a problem creates a delivery: team (alias and seat), problem letter, and a flag if it's the first solve overall.
 - Runners claim deliveries the same way judges claim submissions, then mark them delivered.
 - Setting: whether balloons keep coming during the freeze.
 - Overturning an Accepted verdict flags the delivery so the runner can take the balloon back.
@@ -445,7 +458,7 @@ IDs are random (ULIDs). Times are UTC milliseconds.
 | `contest_pauses` | id, contest_id, paused_at, resumed_at (null while paused) |
 | `contest_staff` | contest_id, account_id or invited_email, role (contest admin, judge or runner) |
 | `divisions` | id, contest_id, name, alias_prefix, audience_token |
-| `teams` | id, contest_id, division_id, account_id or contest_login_id, name, affiliation, alias, seat, extension_ms |
+| `teams` | id, contest_id, division_id, account_id or contest_login_id, name, affiliation, alias, seat, extension_ms, unofficial |
 | `languages` | id (like `cpp`), name, version, source_name, extensions, compile_cmd and run_cmd (argv JSON, `{memory_mb}` allowed), time_factor, memory_factor, max_processes, editor_mode, notes, enabled, ord |
 | `problems` | id, slug, visibility (contest only, shared or archive), created_by, current_version, difficulty, archive_version, archived_at |
 | `problem_versions` | problem_id, version, title, statement_md, kind, settings (JSON), programs (JSON: checker, interactor, testbox, each a blob hash, language and extra files), created_by, updated_at, frozen_at |
@@ -477,6 +490,7 @@ The samhenry.me palette, made more professional.
 
 - **Palette:** dark teal base, leaf-green accent, cream text, with sky, sun, coral and berry for states.
 - **Shapes:** 1.5px ink outlines, 2px hard offset shadows, 8px corners.
+- **Depth:** a soft green glow behind the top of every page, a faint top-to-bottom shade on cards and a see-through, blurred sticky header. Gradients sit behind the hard outlines and shadows and never replace them. The scoreboard, projector and verdict colours stay flat.
 - **Type:** a grotesk for headings (Bricolage Grotesque or Space Grotesk), Inter or Geist for body text, JetBrains Mono for code, times and scores. Tabular numbers on the board.
 - **Light and dark mode.** System setting by default, a toggle in the header, saved in a cookie so the server renders the right mode without a flash. Components only use named colours (`--surface`, `--text`, `--verdict-accepted`), and each mode sets its own values. Light mode uses darker shades of the verdict colours so they stay readable as text on white.
 - **Verdict colours,** always shown with a short label so colourblind users can tell them apart:
@@ -526,7 +540,8 @@ What it got wrong, and what we do instead:
 6. **Practice archive.** Built on 2026-12-11 and deployed. Search and filters, the show tags switch, the problem page with CodeMirror, sample runs, custom input, test box queries, submissions and progress. Problems in a contest that hasn't ended stay hidden.
 7. **Live contest.** Built and deployed on 2026-12-11. Migration 0008. Tested against local D1 with sockets from Node: views, freeze, divisions, masking and clock broadcasts all behave, but nobody has looked at the board in a browser yet. Left for later: the sample tie-breaker setting isn't used in scoring yet, and boards are sent whole (about 50 to 100 KB for 300 teams), which the step 10 load test should measure. Scoring, both boards, freeze, divisions, masking, audience link, projector mode, clock controls.
 8. **Team side.** Built and deployed on 2026-12-11. Migration 0009 (clarifications and announcements). Tested locally with `LOCAL=1 pnpm dev` and `scripts/seed-local.mjs`, which now also seeds a running contest with two team logins. Submit, live verdicts over the feed socket, sample runs and custom input, test box queries, clarifications, announcements, rate limits, joining open contests, and contest states on the contest list.
-9. **Contest day extras.** Problemset and login sheet PDFs, balloons and runners, rejudge with preview, reveal, exports.
+9. **Contest day extras.** Problemset and login sheet PDFs, balloons and runners, rejudge with preview, reveal, exports. Balloons and exports must skip or mark unofficial teams (section 9.6).
+   - Unofficial teams (section 9.6) built on 2026-12-11. Migration 0011, which also marks teams that site admins and staff already joined.
 10. **Hardening.** A load test simulating 300 teams submitting at the same time in the last ten minutes. A crash test: kill a judge container mid-submission (and make the agent run out of memory) and check the submission is requeued, judged once, and the container comes back. A security review of every endpoint against section 2. A full practice contest with real people.
    - Load test, 2026-12-11, local dev with one judge (`scripts/loadtest.mjs`): 300 team feeds and 50 audience boards, 600 submissions over ten minutes. Every submission got a verdict (p50 1.1 s, p95 1.2 s, submit p95 173 ms, page p95 175 ms), with no socket failures or errors. Feed messages are about 1 KB. Board messages are 89 KB at p50 and 126 KB at most, so 50 viewers pulled about 1.3 GB in ten minutes. It found that a warm idle judge held the only seat and starved sample runs, now fixed by idle-seat eviction.
    - Crash test, 2026-12-11 (`scripts/crashtest-local.mjs`): killing the judge mid-submission requeues it, it's judged once after the restart (one audit row, one result per test), and a judge killed while idle comes back for the next submission. The out-of-memory case isn't covered yet.

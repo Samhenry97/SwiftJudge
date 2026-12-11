@@ -342,6 +342,17 @@
 				</select>
 			</label>
 			<label class="field">
+				<span>Show unofficial teams on the public board</span>
+				<select
+					name="showUnofficial"
+					value={own.showUnofficial === undefined ? '' : own.showUnofficial ? 'yes' : 'no'}
+				>
+					<option value="">Inherit ({yesNo(inherited.showUnofficial)})</option>
+					<option value="yes">Yes</option>
+					<option value="no">No</option>
+				</select>
+			</label>
+			<label class="field">
 				<span>Projector colours</span>
 				<select name="projectorTheme" value={own.projectorTheme ?? ''}>
 					<option value="">
@@ -390,6 +401,7 @@
 		margin-top: 0;
 	}
 	fieldset {
+		background: var(--surface);
 		border: var(--outline);
 		border-radius: var(--radius);
 		padding: 0.75rem 1rem 0.25rem;

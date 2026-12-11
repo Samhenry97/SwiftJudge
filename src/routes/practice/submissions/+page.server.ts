@@ -5,10 +5,11 @@ import type { PageServerLoad } from './$types';
 
 const PAGE = 50;
 
-/** Your practice submissions, newest first. */
+/** Your practice submissions, newest first. `?problem=slug` keeps one problem's. */
 export const load: PageServerLoad = async (event) => {
 	const viewer = requireAccount(event);
 	const before = event.url.searchParams.get('before');
+	const problem = event.url.searchParams.get('problem');
 	const rows = await event.locals.db
 		.select({
 			id: submissions.id,
@@ -34,10 +35,15 @@ export const load: PageServerLoad = async (event) => {
 			and(
 				eq(submissions.accountId, viewer.account.id),
 				isNull(submissions.contestId),
-				before ? lt(submissions.id, before) : undefined
+				before ? lt(submissions.id, before) : undefined,
+				problem ? eq(problems.slug, problem) : undefined
 			)
 		)
 		.orderBy(desc(submissions.id))
 		.limit(PAGE + 1);
-	return { rows: rows.slice(0, PAGE), more: rows.length > PAGE ? rows[PAGE - 1].id : null };
+	return {
+		rows: rows.slice(0, PAGE),
+		more: rows.length > PAGE ? rows[PAGE - 1].id : null,
+		problem: problem && rows.length ? { slug: problem, title: rows[0].title } : null
+	};
 };

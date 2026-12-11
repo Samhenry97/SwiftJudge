@@ -11,6 +11,12 @@ export const DO_WORKER = 'swiftjudge-durable-dev';
 export const DO_PORT = 8788;
 export const AGENT_PORT = 18080;
 
+/**
+ * Local Docker costs nothing, but one judge at a time is plenty on a laptop. Both Workers get it,
+ * so the admin Judges form checks against the same ceiling the fleet enforces.
+ */
+const DEV_MAX_JUDGES = '1';
+
 const read = () => experimental_readRawConfig({ config: 'wrangler.jsonc' }).rawConfig;
 
 /**
@@ -36,6 +42,7 @@ export function viteConfig() {
 		durable_objects: {
 			bindings: config.durable_objects.bindings.map((b) => ({ ...b, script_name: DO_WORKER }))
 		},
+		vars: { ...config.vars, MAX_JUDGES: DEV_MAX_JUDGES },
 		exports: undefined,
 		containers: undefined
 	};
@@ -58,8 +65,7 @@ export function durableConfig() {
 		vars: {
 			...config.vars,
 			JUDGE_AGENT_URL: `http://localhost:${AGENT_PORT}`,
-			// Local Docker costs nothing, but one judge at a time is plenty on a laptop.
-			MAX_JUDGES: '1'
+			MAX_JUDGES: DEV_MAX_JUDGES
 		}
 	};
 	const path = '.wrangler.durable.json';

@@ -5,16 +5,17 @@ const MIN = 60_000;
 const problem = (id: string, points = 1, queryPenaltyMinutes = 0): ScoreProblem => ({
 	id,
 	letter: id.toUpperCase(),
-	color: null,
+	index: 0,
 	divisions: null,
 	points,
 	queryPenaltyMinutes
 });
-const team = (id: string, divisionId: string | null = null) => ({
+const team = (id: string, divisionId: string | null = null, unofficial = false) => ({
 	id,
 	name: `Team ${id}`,
 	affiliation: null,
-	divisionId
+	divisionId,
+	unofficial
 });
 let n = 0;
 const sub = (
@@ -132,6 +133,30 @@ describe('score', () => {
 		expect(row(b, 'b').cells.p).toMatchObject({ first: false, firstInDivision: true });
 		expect(row(b, 'b').divisionRank).toBe(1);
 		expect(row(b, 'b').rank).toBe(3);
+	});
+
+	it('puts unofficial teams last, ranked among themselves, without first solves', () => {
+		const b = run(
+			[
+				sub('u', 'p', 5, 'AC'),
+				sub('u', 'q', 6, 'AC'),
+				sub('v', 'p', 30, 'AC'),
+				sub('a', 'p', 10, 'AC'),
+				sub('b', 'p', 20, 'AC')
+			],
+			{},
+			{ teams: [team('a', 'd1'), team('b', 'd1'), team('u', 'd1', true), team('v', null, true)] }
+		);
+		expect(b.rows.map((r) => [r.teamId, r.rank, r.unofficial])).toEqual([
+			['a', 1, false],
+			['b', 2, false],
+			['u', 1, true],
+			['v', 2, true]
+		]);
+		expect(row(b, 'u').divisionRank).toBe(1);
+		expect(row(b, 'u').cells.p.first).toBe(false);
+		expect(row(b, 'u').cells.q).toMatchObject({ first: false, firstInDivision: false });
+		expect(row(b, 'a').cells.p).toMatchObject({ first: true, firstInDivision: true });
 	});
 
 	it('uses points when problems have them', () => {

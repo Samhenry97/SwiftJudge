@@ -15,7 +15,7 @@ export const ACTIONS = {
 	'contest.settings_changed': 'Changed contest settings',
 	'contest.problem_added': 'Added a problem',
 	'contest.problem_removed': 'Removed a problem',
-	'contest.problem_changed': "Changed a problem's letter or colour",
+	'contest.problem_changed': "Changed a problem's letter or divisions",
 	'contest.problem_version': 'Moved a problem to another version',
 	'clock.scheduled': 'Changed the contest times',
 	'clock.started': 'Started the contest',
