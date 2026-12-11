@@ -162,10 +162,11 @@ export class JudgeSlot extends DurableObject<Env> {
 	/**
 	 * Turns the agent's events into progress for the room's live views. Rejudges show no progress,
 	 * since nobody is watching them run. Sends at most every PROGRESS_MS, in order, and a failure
-	 * to send never stops judging.
+	 * to send never stops judging. Rejudges still get an `onEvent`, because the agent always streams
+	 * POST /judge, and without one the slot would read the stream as a single JSON body.
 	 */
 	private progressReporter(room: string, h: Handout, inputSizes: number[], teamId: string | null) {
-		if (h.rejudgeId) return { onEvent: undefined, close: async () => {} };
+		if (h.rejudgeId) return { onEvent: () => {}, close: async () => {} };
 		const rooms = roomStub(this.env, room);
 		const shares = testShares(inputSizes);
 		const p: JudgeProgress = { phase: 'compiling', steps: [], next: 0 };
