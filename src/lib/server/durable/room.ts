@@ -77,6 +77,7 @@ import {
 } from '../board.ts';
 import type { FeedMessage, LiveMessage } from '../../board.ts';
 import type { ClockInput } from '../../clock.ts';
+import type { JudgeProgress, ProgressMessage } from '../../progress.ts';
 import { loadPauses } from '../clock.ts';
 
 const MINUTE = 60_000;
@@ -125,6 +126,11 @@ export class ContestRoom extends DurableObject<Env> {
 	private broadcastTimer: ReturnType<typeof setTimeout> | null = null;
 	/** What each view was last sent, so unchanged boards aren't sent again. */
 	private lastSent = new Map<string, string>();
+	/**
+	 * Live judging progress, by submission or test run ID. Memory only: after a restart, pages
+	 * show plain "Judging" until the next report.
+	 */
+	private live = new Map<string, JudgeProgress>();
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -395,13 +401,16 @@ export class ContestRoom extends DurableObject<Env> {
 	}
 
 	/** A problem's test runs from the last hour, newest first, without their source. */
-	async listTestRuns(room: string, problemId: string): Promise<TestRunSummary[]> {
+	async listTestRuns(
+		room: string,
+		problemId: string
+	): Promise<(TestRunSummary & { progress: JudgeProgress | null })[]> {
 		await this.ready(room);
 		const now = Date.now();
 		return (await this.testRuns())
 			.filter((r) => r.problemId === problemId && !isExpired(r, now))
 			.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1))
-			.map(summarize);
+			.map((r) => ({ ...summarize(r), progress: this.live.get(r.id) ?? null }));
 	}
 
 	/** One test run with its source and result, if it belongs to this problem. */
@@ -556,6 +565,51 @@ export class ContestRoom extends DurableObject<Env> {
 		return this.queue.renew(h.key, h.token, Date.now(), LEASE_MS);
 	}
 
+	/**
+	 * A slot's progress on a job, for live views. In a contest it goes straight to the team's
+	 * sockets, without rebuilding the boards. False if the lease moved on.
+	 */
+	async progress(
+		room: string,
+		h: Handout,
+		p: JudgeProgress,
+		teamId: string | null
+	): Promise<boolean> {
+		await this.ready(room);
+		if (!this.queue.holds(h.key, h.token)) return false;
+		const id = this.liveId(h.key);
+		if (!id) return true;
+		this.live.set(id, p);
+		if (teamId) this.sendProgress(id, teamId, p);
+		return true;
+	}
+
+	/** Progress on one submission or test run, or null when none is running. */
+	async progressOf(room: string, id: string): Promise<JudgeProgress | null> {
+		await this.ready(room);
+		return this.live.get(id) ?? null;
+	}
+
+	/** Which progress a job reports under: its test run or submission. Rejudges report none. */
+	private liveId(key: string) {
+		const job = this.queue.get(key);
+		if (!job || job.rejudgeId) return null;
+		return job.testRunId || job.submissionId || null;
+	}
+
+	private sendProgress(id: string, teamId: string, p: JudgeProgress | null) {
+		const text = JSON.stringify({ type: 'progress', id, progress: p } satisfies ProgressMessage);
+		for (const ws of this.ctx.getWebSockets()) {
+			const view = attachment(ws)?.view;
+			if (view?.kind !== 'team' || view.teamId !== teamId) continue;
+			try {
+				ws.send(text);
+			} catch {
+				// A closing socket.
+			}
+		}
+	}
+
 	/** Records a result. False if the lease moved on, so the result is dropped. */
 	async finish(room: string, h: Handout, r: JudgeResponse): Promise<boolean> {
 		await this.ready(room);
@@ -568,6 +622,8 @@ export class ContestRoom extends DurableObject<Env> {
 		await this.ready(room);
 		const job = this.queue.get(h.key);
 		if (!job || !this.queue.release(h.key, h.token, undoAttempt)) return;
+		const liveId = this.liveId(h.key);
+		if (liveId) this.live.delete(liveId);
 		await this.markQueued(job);
 		await this.wake();
 	}
@@ -584,6 +640,8 @@ export class ContestRoom extends DurableObject<Env> {
 
 	private async record(h: Handout, r: JudgeResponse): Promise<boolean> {
 		const testRunId = this.queue.get(h.key)?.testRunId;
+		const liveId = this.liveId(h.key);
+		if (liveId) this.live.delete(liveId);
 		const ok = testRunId
 			? await this.finishTestRun(testRunId, h, r)
 			: h.rejudgeId
@@ -619,7 +677,10 @@ export class ContestRoom extends DurableObject<Env> {
 	/** Returns jobs whose slot went quiet to the queue. */
 	private async expire() {
 		const expired = this.queue.expire(Date.now());
-		for (const job of expired) await this.markQueued(job);
+		for (const job of expired) {
+			this.live.delete(job.testRunId || job.submissionId);
+			await this.markQueued(job);
+		}
 		if (expired.length) await this.wake();
 	}
 

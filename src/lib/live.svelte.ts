@@ -5,6 +5,7 @@
  */
 import type { LiveMessage } from './board.ts';
 import { clockState, type ClockState } from './clock.ts';
+import type { JudgeProgress, ProgressMessage } from './progress.ts';
 
 const PING_MS = 30_000;
 
@@ -35,6 +36,8 @@ export class Ticker {
  */
 export class LiveBoard<M extends { clock: ClockState } = LiveMessage> {
 	message = $state<M | null>(null);
+	/** Live judging progress for the team's own submissions, by submission ID. */
+	progress = $state<Record<string, JudgeProgress>>({});
 	connected = $state(false);
 	ticker = new Ticker();
 	#socket: WebSocket | null = null;
@@ -77,7 +80,15 @@ export class LiveBoard<M extends { clock: ClockState } = LiveMessage> {
 		};
 		ws.onmessage = (e) => {
 			if (e.data === 'pong') return;
-			const msg = JSON.parse(e.data as string) as M;
+			const raw = JSON.parse(e.data as string) as { type?: string };
+			if (raw.type === 'progress') {
+				const p = raw as ProgressMessage;
+				const rest = { ...this.progress };
+				delete rest[p.id];
+				this.progress = p.progress ? { ...rest, [p.id]: p.progress } : rest;
+				return;
+			}
+			const msg = raw as M;
 			this.ticker.sync(msg.clock.now);
 			this.message = msg;
 		};

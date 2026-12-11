@@ -171,6 +171,7 @@ All toolchains go in one container image at first. If cold starts get slow becau
 | Judging Error | Something went wrong on our side. Always held for a judge |
 
 - **Every test runs** on every submission, so judges see the full picture.
+- **Teams and practice users see plain words,** not codes: "Accepted", "Wrong answer", "Too slow", "Crashed", "Too much memory", "Too much output", "Formatting", "Didn't compile" (`VERDICT_LABELS` in `src/lib/verdicts.ts`). The code shows on hover. The board keeps the codes, since it needs to be compact.
 - **The overall verdict is the first failing test in test order.** No setting for this.
 - **Time limit mode** is per test or total across tests. It's a contest setting that problems can override (section 5).
 
@@ -305,7 +306,7 @@ A public problem list where anyone with a site account can solve problems outsid
 
 ## 8. Team experience
 
-- **Problem page:** statement, samples, limits, language versions, and a code editor with an upload option.
+- **Problem page:** statement, samples, limits, language versions, and a code editor with an upload option. It uses nearly the whole screen width, with the statement on the left and the editor on the right, which stays in view while you scroll. The limits carry labels ("Time limit 2 s"). Try it comes before Submit.
 - **Sample runs:** one input box with buttons above it, one per sample, plus a "Run all samples" button.
   - A sample button fills the box. Teams can run it as is or edit it first.
   - If the input still matches a sample, the result shows the expected output with a diff.
@@ -313,6 +314,11 @@ A public problem list where anyone with a site account can solve problems outsid
   - Every run shows stdout, stderr, time and memory.
   - Nothing about sample runs is stored beyond rate limit counts. A run job (sample run, custom input or test box query) lives only in the room DO's memory, under the key `x:<id>`, in the box lane. The Worker request waits up to two minutes for the answer. If the DO restarts, the run is lost and the page asks you to try again.
 - **Submissions:** live verdict updates over the WebSocket, per-test results for samples only, compiler output on Compile Error, and judge notes on overrides.
+- **The result card.** Submitting keeps you on the problem page. A card under Submit shows a progress bar while the judge works, then the verdict in plain words with one line on where it failed: "on sample 2" or "on a hidden test", never a hidden test's number.
+  - The bar never shows how many tests there are. Each test takes a share of the bar by its input size, and the judge reports progress in batches every 250 ms, so tests that end close together arrive as one step.
+  - Pacing is real: the agent streams one line per test (`POST /judge` answers with newline-delimited JSON), the slot passes progress to the room, and the bar moves at the judge's speed. It takes at least 1.8 s end to end, so a fast run still reads as a run, and it creeps forward during a long test.
+  - Progress lives only in the room's memory. Contest teams get it over the feed socket, sent only to their own sockets. Practice pages ask `/practice/s/<id>/status` every 400 ms while judging. Rejudges show none.
+  - A held verdict stays on "Checking results" with a full bar, which looks the same as the moment before any verdict arrives.
 - **Clarifications:** ask about a problem or the contest in general. Answers go to the asking team or to everyone. Answers sent to everyone never show who asked. Judges have canned answers ("Read the problem statement.", "No comment."). Judges answer on the judge area's **Clarifications** tab, and the contest tabs show how many are waiting. Teams see a count of answers they haven't opened yet.
 - **Announcements** from judges show as a banner and stay in a list. A team can close the banner, and the next announcement brings it back.
 - **Team pages** live under `/c/<contest>`: the problem list, `/p/<letter>` (statement, editor, sample runs, test box, your submissions), `/submissions`, `/s/<id>` and `/clarifications`. They share one layout with the clock, tabs and banners.

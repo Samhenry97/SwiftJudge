@@ -3,6 +3,8 @@
 	import VerdictTag from '#lib/components/VerdictTag.svelte';
 	import SampleList from '#lib/components/solve/SampleList.svelte';
 	import SolvePanel from '#lib/components/solve/SolvePanel.svelte';
+	import ProblemFacts from '#lib/components/solve/ProblemFacts.svelte';
+	import ResultCard, { type LiveState } from '#lib/components/solve/ResultCard.svelte';
 	import TestBoxPanel from '#lib/components/solve/TestBoxPanel.svelte';
 	import { fileUrl } from '#lib/problem-urls.ts';
 	import { formatHm } from '#lib/clock.ts';
@@ -13,7 +15,6 @@
 	let { data, form }: PageProps = $props();
 	const p = $derived(data.problem);
 	const base = $derived(`/c/${data.contest.slug}`);
-	const KIND = { standard: '', interactive: 'Interactive', testbox: 'Test box' };
 	const size = (b: number) =>
 		b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`;
 
@@ -23,6 +24,18 @@
 			s.problemId === p.id ? { ...s, language: '' } : null
 		)
 	);
+	// The submission you just sent, followed live over the feed socket.
+	const submitted = $derived((form?.submitted as string | undefined) ?? null);
+	const live = $derived.by((): LiveState | null => {
+		if (!submitted || !feed) return null;
+		const s = feed.message?.team?.submissions.find((x) => x.id === submitted);
+		return {
+			state: s?.state ?? 'queued',
+			verdict: s?.verdict ?? null,
+			progress: feed.progress[submitted] ?? null
+		};
+	});
+
 	const when = (s: { contestTimeMs: number | null; createdAt: number }) =>
 		s.contestTimeMs === null ? formatTime(s.createdAt) : formatHm(s.contestTimeMs);
 </script>
@@ -35,13 +48,14 @@
 	<span class="letter" style:--balloon={data.color ?? 'var(--line)'}>{data.letter}</span>
 	{p.title}
 </h1>
-<p class="dim meta">
-	{data.limits.timeMs / 1000} s · {data.limits.memoryMb} MB
-	{#if KIND[p.kind]}· {KIND[p.kind]}{/if}
-	{#each data.tags as t (t)}<span class="tag">{t}</span>{/each}
-</p>
+<ProblemFacts
+	timeMs={data.limits.timeMs}
+	memoryMb={data.limits.memoryMb}
+	kind={p.kind}
+	tags={data.tags}
+/>
 
-<div class="layout">
+<div class="solve-layout">
 	<article class="problem">
 		<Statement html={data.statement} />
 		{#if data.attachments.length}
@@ -63,20 +77,28 @@
 
 	<aside class="work">
 		{#if data.isTeam}
-			{#if form?.submitted}
-				<p class="notice" role="status">
-					{form.afterContest
-						? "Submitted. It came in after the contest, so it won't change the board."
-						: 'Submitted.'}
-				</p>
-			{/if}
 			<SolvePanel
 				languages={data.languages}
 				samples={data.samples}
 				interactive={p.kind === 'interactive'}
 				storageKey="contest:{data.contest.id}:{p.id}"
+				limits={data.limits}
 				{form}
-			/>
+			>
+				{#snippet result()}
+					{#if submitted}
+						{#key submitted}
+							<ResultCard
+								id={submitted}
+								statusUrl="{base}/s/{submitted}/status"
+								href="{base}/s/{submitted}"
+								{live}
+								afterContest={!!form?.afterContest}
+							/>
+						{/key}
+					{/if}
+				{/snippet}
+			</SolvePanel>
 		{:else}
 			<p class="card dim">Teams write and submit code here.</p>
 		{/if}
@@ -131,23 +153,6 @@
 		box-shadow: inset 0 -0.4rem 0 var(--balloon);
 		font-size: 1.2rem;
 		flex: none;
-	}
-	.meta {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.4rem;
-		align-items: center;
-	}
-	.layout {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-		gap: 2rem;
-		align-items: start;
-	}
-	@media (max-width: 60rem) {
-		.layout {
-			grid-template-columns: minmax(0, 1fr);
-		}
 	}
 	.problem h2,
 	.mine h2 {

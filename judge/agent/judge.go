@@ -81,6 +81,17 @@ func judgeError(msg string) JudgeResponse {
 }
 
 func (j *Judge) Run(req JudgeRequest) JudgeResponse {
+	return j.RunWithProgress(req, nil)
+}
+
+// RunWithProgress judges like Run and reports each step to `progress` as it happens, so the
+// site can show judging live. `progress` may be nil.
+func (j *Judge) RunWithProgress(req JudgeRequest, progress func(ProgressEvent)) JudgeResponse {
+	report := func(e ProgressEvent) {
+		if progress != nil {
+			progress(e)
+		}
+	}
 	switch req.Kind {
 	case "", "standard", "testbox", "interactive":
 	default:
@@ -116,6 +127,7 @@ func (j *Judge) Run(req JudgeRequest) JudgeResponse {
 	if err := j.prepareHelpers(&jb); err != nil {
 		return judgeError(err.Error())
 	}
+	report(ProgressEvent{Event: "compiled"})
 
 	limit := req.Limits.TimeMs
 	total := req.Limits.TimeMode == "total"
@@ -170,6 +182,7 @@ func (j *Judge) Run(req JudgeRequest) JudgeResponse {
 		usedMs += tr.TimeMs
 		holds = append(holds, tr.forceHold)
 		res.Tests = append(res.Tests, tr.TestResult)
+		report(ProgressEvent{Event: "test", Ord: t.Ord, Verdict: tr.Verdict, WallMs: tr.WallMs})
 		if tr.TimeMs > res.TimeMs {
 			res.TimeMs = tr.TimeMs
 		}

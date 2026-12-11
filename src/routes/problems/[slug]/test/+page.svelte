@@ -32,7 +32,7 @@
 	// Poll while anything is waiting or running.
 	$effect(() => {
 		if (!active) return;
-		const t = setInterval(() => invalidate('app:testruns'), 2000);
+		const t = setInterval(() => invalidate('app:testruns'), 700);
 		return () => clearInterval(t);
 	});
 
@@ -46,6 +46,8 @@
 
 	const STATE = { queued: 'Waiting', judging: 'Running' };
 	const stateLabel = (s: string) => STATE[s as keyof typeof STATE] ?? s;
+	/** How far a running test run has got, from 0 to 1. */
+	const done = (p: { steps: { to: number }[] } | null) => p?.steps.at(-1)?.to ?? 0;
 
 	const submitting = () => {
 		busy = true;
@@ -203,6 +205,11 @@
 							<td>
 								{#if r.state === 'done'}<VerdictTag verdict={r.verdict} />{:else}
 									<span class="pending">{stateLabel(r.state)}</span>
+									{#if r.progress}
+										<span class="minibar" aria-hidden="true">
+											<span style:width="{done(r.progress) * 100}%"></span>
+										</span>
+									{/if}
 								{/if}
 							</td>
 							<td class="num">{r.state === 'done' ? `${r.timeMs ?? 0} ms` : ''}</td>
@@ -255,6 +262,23 @@
 <style>
 	section {
 		margin-top: 1.5rem;
+	}
+	.minibar {
+		display: inline-block;
+		vertical-align: middle;
+		width: 6rem;
+		height: 0.5rem;
+		margin-left: 0.5rem;
+		border: var(--outline-w) solid var(--ink);
+		border-radius: 999px;
+		background: var(--surface-sunk);
+		overflow: hidden;
+	}
+	.minibar span {
+		display: block;
+		height: 100%;
+		background: var(--verdict-pending);
+		transition: width 650ms linear;
 	}
 	.version {
 		align-items: end;

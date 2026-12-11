@@ -78,7 +78,74 @@ const theme = EditorView.theme({
 	'&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': {
 		backgroundColor: 'color-mix(in srgb, var(--sky) 30%, transparent) !important'
 	},
-	'&.cm-focused': { outline: 'none' }
+	'&.cm-focused': { outline: 'none' },
+	'.cm-matchingBracket, &.cm-focused .cm-matchingBracket': {
+		backgroundColor: 'color-mix(in srgb, var(--accent) 22%, transparent)'
+	},
+	'.cm-nonmatchingBracket, &.cm-focused .cm-nonmatchingBracket': {
+		backgroundColor: 'color-mix(in srgb, var(--coral) 22%, transparent)'
+	},
+	'.cm-searchMatch': { backgroundColor: 'color-mix(in srgb, var(--sun) 30%, transparent)' },
+	'.cm-searchMatch-selected': {
+		backgroundColor: 'color-mix(in srgb, var(--orange) 40%, transparent)'
+	},
+	'.cm-selectionMatch': { backgroundColor: 'color-mix(in srgb, var(--sky) 16%, transparent)' },
+	'.cm-foldPlaceholder': {
+		backgroundColor: 'var(--surface-2)',
+		border: '1px solid var(--line)',
+		color: 'var(--text-dim)'
+	},
+
+	// Autocomplete and other popups. CodeMirror's defaults are light grey whatever the site mode.
+	'.cm-tooltip': {
+		backgroundColor: 'var(--surface)',
+		color: 'var(--text)',
+		border: 'var(--outline)',
+		borderRadius: 'var(--radius)',
+		boxShadow: 'var(--shadow)'
+	},
+	'.cm-tooltip-section:not(:first-child)': { borderTop: '1px solid var(--line)' },
+	'.cm-tooltip .cm-tooltip-arrow:before': {
+		borderTopColor: 'var(--ink)',
+		borderBottomColor: 'var(--ink)'
+	},
+	'.cm-tooltip .cm-tooltip-arrow:after': {
+		borderTopColor: 'var(--surface)',
+		borderBottomColor: 'var(--surface)'
+	},
+	'.cm-tooltip.cm-tooltip-autocomplete > ul': { fontFamily: 'var(--font-mono)', padding: '3px' },
+	'.cm-tooltip.cm-tooltip-autocomplete > ul > li': { padding: '2px 6px', borderRadius: '4px' },
+	'.cm-tooltip-autocomplete ul li[aria-selected]': {
+		background: 'color-mix(in srgb, var(--sky) 22%, transparent)',
+		color: 'var(--text)'
+	},
+	'.cm-tooltip-autocomplete-disabled ul li[aria-selected]': { background: 'var(--surface-2)' },
+	'.cm-completionMatchedText': {
+		textDecoration: 'none',
+		fontWeight: '700',
+		color: 'var(--accent)'
+	},
+	'.cm-completionDetail': { color: 'var(--text-dim)' },
+	'.cm-snippetField': { backgroundColor: 'color-mix(in srgb, var(--text) 12%, transparent)' },
+
+	// Search and go-to-line panels
+	'.cm-panels': { backgroundColor: 'var(--surface-sunk)', color: 'var(--text)' },
+	'.cm-panels-top': { borderBottom: '1px solid var(--line)' },
+	'.cm-panels-bottom': { borderTop: '1px solid var(--line)' },
+	'.cm-textfield': {
+		backgroundColor: 'var(--surface)',
+		color: 'var(--text)',
+		border: '1px solid var(--line)',
+		borderRadius: '4px'
+	},
+	'.cm-button': {
+		backgroundImage: 'none',
+		backgroundColor: 'var(--surface-2)',
+		color: 'var(--text)',
+		border: '1px solid var(--line)',
+		borderRadius: '4px'
+	},
+	'.cm-panel.cm-search [name=close]': { color: 'var(--text-dim)' }
 });
 
 export type Editor = {

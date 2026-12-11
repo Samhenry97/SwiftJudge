@@ -4,7 +4,7 @@
 	 * own input (PLAN.md section 8). The page provides `?/submit` and `?/run` actions.
 	 */
 	import { enhance } from '$app/forms';
-	import { onMount, type ComponentProps } from 'svelte';
+	import { onMount, type ComponentProps, type Snippet } from 'svelte';
 	import CodeEditor from '../CodeEditor.svelte';
 	import RunResults from './RunResults.svelte';
 
@@ -26,8 +26,20 @@
 		storageKey: string;
 		/** The page's action result. */
 		form: Record<string, unknown> | null | undefined;
+		/** The problem's own limits, so a language's limits only show when they differ. */
+		limits: { timeMs: number; memoryMb: number };
+		/** Shown under Submit: the result of the latest submission. */
+		result?: Snippet;
 	};
-	let { languages, samples, interactive = false, storageKey, form }: Props = $props();
+	let {
+		languages,
+		samples,
+		interactive = false,
+		storageKey,
+		form,
+		limits,
+		result
+	}: Props = $props();
 
 	let language = $state('');
 	let source = $state('');
@@ -80,6 +92,15 @@
 		source = await file.text();
 	}
 
+	/** A language's own limits, when they differ from the problem's. */
+	const ownLimits = $derived.by(() => {
+		if (!lang) return '';
+		const out = [];
+		if (lang.timeLimitMs !== limits.timeMs) out.push(`${lang.timeLimitMs / 1000} s`);
+		if (lang.memoryLimitMb !== limits.memoryMb) out.push(`${lang.memoryLimitMb} MB`);
+		return out.length ? `${lang.name} gets ${out.join(' and ')}` : '';
+	});
+
 	const run = $derived(form?.run as ComponentProps<typeof RunResults>['run'] | undefined);
 	const error = $derived((form?.error ?? '') as string);
 	const runError = $derived((form?.runError ?? '') as string);
@@ -113,7 +134,8 @@
 			</select>
 		</label>
 		{#if lang}<span class="dim small">
-				{lang.version} · {lang.timeLimitMs / 1000} s · {lang.memoryLimitMb} MB
+				{lang.version}
+				{#if ownLimits}· {ownLimits}{/if}
 				{#if lang.notes}· {lang.notes}{/if}
 			</span>{/if}
 		<label class="btn small upload">
@@ -128,11 +150,6 @@
 	</div>
 	{#if uploadError}<p class="error" role="alert">{uploadError}</p>{/if}
 	<CodeEditor bind:value={source} mode={lang?.editorMode ?? ''} name="source" />
-	<div class="row actions">
-		<button class="btn primary" disabled={!!busy || !source.trim()}>
-			{busy === 'submit' ? 'Submitting...' : 'Submit'}
-		</button>
-	</div>
 
 	<section class="try">
 		<h2>Try it</h2>
@@ -188,6 +205,16 @@
 		{#if runError}<p class="error" role="alert">{runError}</p>{/if}
 		{#if run}<RunResults {run} {interactive} />{/if}
 	</section>
+
+	<section class="send">
+		<div class="row actions">
+			<button class="btn primary big" disabled={!!busy || !source.trim()}>
+				{busy === 'submit' ? 'Submitting...' : 'Submit'}
+			</button>
+			<span class="dim small">Your code runs on every test, including hidden ones.</span>
+		</div>
+		{@render result?.()}
+	</section>
 </form>
 
 <style>
@@ -214,11 +241,28 @@
 		flex-wrap: wrap;
 		margin-bottom: 0.75rem;
 	}
+	.solve {
+		--editor-height: clamp(22rem, 58dvh, 46rem);
+	}
 	.try {
-		margin-top: 2rem;
+		margin-top: 1.25rem;
+		padding-top: 0.25rem;
 	}
 	.try h2 {
 		font-size: 1.15rem;
+		margin-top: 0.5rem;
+	}
+	.send {
+		margin-top: 1.5rem;
+		padding-top: 1.25rem;
+		border-top: var(--outline-w) dashed var(--line);
+	}
+	.send .actions {
+		margin-top: 0;
+	}
+	.big {
+		padding: 0.6rem 1.6rem;
+		font-size: 1.05rem;
 	}
 	textarea {
 		font-family: var(--font-mono);

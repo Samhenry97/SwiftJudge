@@ -1,6 +1,9 @@
 <script lang="ts">
+	import { invalidateAll } from '$app/navigation';
 	import Statement from '#lib/components/Statement.svelte';
 	import VerdictTag from '#lib/components/VerdictTag.svelte';
+	import ProblemFacts from '#lib/components/solve/ProblemFacts.svelte';
+	import ResultCard from '#lib/components/solve/ResultCard.svelte';
 	import SampleList from '#lib/components/solve/SampleList.svelte';
 	import SolvePanel from '#lib/components/solve/SolvePanel.svelte';
 	import TestBoxPanel from '#lib/components/solve/TestBoxPanel.svelte';
@@ -10,7 +13,7 @@
 
 	let { data, form }: PageProps = $props();
 	const p = $derived(data.problem);
-	const KIND = { standard: '', interactive: 'Interactive', testbox: 'Test box' };
+	const submitted = $derived(form && 'submitted' in form ? (form.submitted as string) : null);
 	const size = (b: number) =>
 		b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`;
 </script>
@@ -20,15 +23,16 @@
 <div class="wrap">
 	<p class="crumbs"><a href="/practice">Practice</a></p>
 	<h1>{p.title}</h1>
-	<p class="dim meta">
-		{data.limits.timeMs / 1000} s · {data.limits.memoryMb} MB
-		{#if KIND[p.kind]}· {KIND[p.kind]}{/if}
-		{#if p.difficulty}· Difficulty {p.difficulty}{/if}
-		· Solved by {data.solvers}
-		{#each data.tags as t (t)}<span class="tag">{t}</span>{/each}
-	</p>
+	<ProblemFacts
+		timeMs={data.limits.timeMs}
+		memoryMb={data.limits.memoryMb}
+		kind={p.kind}
+		difficulty={p.difficulty}
+		solvers={data.solvers}
+		tags={data.tags}
+	/>
 
-	<div class="layout">
+	<div class="solve-layout">
 		<article class="problem">
 			<Statement html={data.statement} />
 			{#if data.attachments.length}
@@ -55,8 +59,22 @@
 					samples={data.samples}
 					interactive={p.kind === 'interactive'}
 					storageKey="practice:{p.slug}"
+					limits={data.limits}
 					{form}
-				/>
+				>
+					{#snippet result()}
+						{#if submitted}
+							{#key submitted}
+								<ResultCard
+									id={submitted}
+									statusUrl="/practice/s/{submitted}/status"
+									href="/practice/s/{submitted}"
+									ondone={() => invalidateAll()}
+								/>
+							{/key}
+						{/if}
+					{/snippet}
+				</SolvePanel>
 			{:else if data.contestLogin}
 				<p class="card">
 					Practice needs a site account. Contest logins can only read problems here.
@@ -102,23 +120,6 @@
 	}
 	h1 {
 		margin-top: 0.25rem;
-	}
-	.meta {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.4rem;
-		align-items: center;
-	}
-	.layout {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-		gap: 2rem;
-		align-items: start;
-	}
-	@media (max-width: 60rem) {
-		.layout {
-			grid-template-columns: minmax(0, 1fr);
-		}
 	}
 	.problem h2,
 	.mine h2 {

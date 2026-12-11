@@ -1,6 +1,9 @@
 <script lang="ts">
-	/** A verdict with its colour and a short label, so colour is never the only signal. */
-	import { VERDICT_NAMES, isVerdict } from '#lib/verdicts.ts';
+	/**
+	 * A verdict in plain words with its colour and a mark, so colour is never the only signal. The
+	 * code and full name show on hover.
+	 */
+	import { VERDICT_LABELS, VERDICT_MARKS, VERDICT_NAMES, isVerdict } from '#lib/verdicts.ts';
 
 	let {
 		verdict,
@@ -19,28 +22,41 @@
 		CE: 'var(--verdict-compile)',
 		JE: 'var(--danger)'
 	};
+	const known = $derived(state === 'done' && isVerdict(verdict) ? verdict : null);
 	const label = $derived(
-		state !== 'done' ? (state === 'judging' ? 'Judging' : 'Queued') : (verdict ?? 'Pending')
+		known
+			? VERDICT_LABELS[known]
+			: state === 'judging'
+				? 'Judging'
+				: state === 'queued'
+					? 'Waiting'
+					: (verdict ?? 'Pending')
 	);
-	const color = $derived(state !== 'done' || !verdict ? 'var(--verdict-pending)' : COLOR[verdict]);
-	const title = $derived(verdict && isVerdict(verdict) ? VERDICT_NAMES[verdict] : label);
+	const color = $derived(known ? COLOR[known] : 'var(--verdict-pending)');
+	const title = $derived(known ? `${known}: ${VERDICT_NAMES[known]}` : label);
 </script>
 
 <span class="verdict" style:--c={color} {title}>
-	{label}{#if state === 'done' && verdict && !published}<span class="held"> · held</span>{/if}
+	{#if known}<span class="mark" aria-hidden="true">{VERDICT_MARKS[known]}</span>{/if}
+	{label}{#if known && !published}<span class="held"> · held</span>{/if}
 </span>
 
 <style>
 	.verdict {
-		display: inline-block;
-		font-family: var(--font-mono);
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
 		font-weight: 700;
-		font-size: 0.85rem;
+		font-size: 0.82rem;
+		line-height: 1.5;
 		color: var(--c);
 		border: 1.5px solid var(--c);
 		border-radius: 6px;
-		padding: 0 0.4rem;
+		padding: 0 0.45rem;
 		white-space: nowrap;
+	}
+	.mark {
+		font-size: 0.9em;
 	}
 	.held {
 		font-weight: 500;

@@ -1,4 +1,4 @@
-import { error, fail, redirect } from '@sveltejs/kit';
+import { error, fail } from '@sveltejs/kit';
 import { env } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
 import { accounts } from '#lib/server/db/schema.ts';
@@ -66,7 +66,7 @@ export const actions: Actions = {
 			{ accountId: ctx.accountId, problemId: ctx.p.problem.id, languageId, source }
 		);
 		if (!res.ok) return fail(400, { error: res.error, retryAfterS: res.retryAfterS });
-		redirect(303, `/practice/s/${res.id}`);
+		return { submitted: res.id };
 	},
 
 	run: async (event) => {

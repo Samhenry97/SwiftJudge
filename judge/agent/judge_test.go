@@ -211,6 +211,31 @@ func TestEveryTestRunsAndFirstFailureDecides(t *testing.T) {
 	}
 }
 
+func TestProgressReportsEachTest(t *testing.T) {
+	f := newFixture(t)
+	f.sb.run = func(spec RunSpec, dir string) Meta {
+		if isCompile(spec) {
+			return Meta{}
+		}
+		if f.inputOf(t, spec) == "in2" {
+			write(dir, "out.txt", "wrong\n")
+		} else {
+			write(dir, "out.txt", "1\n")
+		}
+		return Meta{TimeMs: 10, WallMs: 30}
+	}
+	var events []string
+	res := f.j.RunWithProgress(request(f.tests(t, "1\n", "2\n")), func(e ProgressEvent) {
+		events = append(events, e.Event+":"+e.Verdict)
+	})
+	if res.Verdict != "WA" {
+		t.Fatalf("verdict %s", res.Verdict)
+	}
+	if got := strings.Join(events, ","); got != "compiled:,test:AC,test:WA" {
+		t.Fatalf("events %s", got)
+	}
+}
+
 func TestNearLimitRerunCountsFasterRun(t *testing.T) {
 	f := newFixture(t)
 	runs := 0

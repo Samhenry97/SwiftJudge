@@ -111,7 +111,19 @@ func newServer(j *Judge) http.Handler {
 		defer mu.Unlock()
 		busy.Store(true)
 		defer busy.Store(false)
-		writeJSON(w, 200, j.Run(req))
+		// Newline-delimited JSON, flushed after every line, so the slot sees each test as it ends.
+		w.Header().Set("content-type", "application/x-ndjson")
+		w.WriteHeader(200)
+		enc := json.NewEncoder(w)
+		flusher, _ := w.(http.Flusher)
+		send := func(e ProgressEvent) {
+			_ = enc.Encode(e)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		res := j.RunWithProgress(req, send)
+		send(ProgressEvent{Event: "done", Result: &res})
 	})
 
 	mux.HandleFunc("POST /run", func(w http.ResponseWriter, r *http.Request) {

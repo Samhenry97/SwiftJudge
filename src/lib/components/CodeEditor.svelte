@@ -49,7 +49,7 @@
 		border: var(--outline);
 		border-radius: var(--radius);
 		overflow: hidden;
-		height: 26rem;
+		height: var(--editor-height, 26rem);
 		resize: vertical;
 		background: var(--surface);
 	}

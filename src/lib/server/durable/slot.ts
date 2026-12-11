@@ -11,7 +11,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import { getDb } from '../db/index.ts';
 import { blobKey } from '../blobs.ts';
-import type { JudgeResponse, RunResponse } from '../judging/protocol.ts';
+import type { JudgeEvent, JudgeResponse, RunResponse } from '../judging/protocol.ts';
+import { testShares, type JudgeProgress } from '../../progress.ts';
 import { runCapMs } from '../judging/runs.ts';
 import { buildRequest, judgingError, type Handout } from '../judging/results.ts';
 import { parseSlotName } from '../judging/rules.ts';
@@ -32,6 +33,8 @@ const CUSTOM_INSTANCE = { vcpu: 1, memoryMib: 3072, diskMb: 6000 };
 
 /** Compiling and uploading on top of the run time limits. */
 const JOB_OVERHEAD_MS = 2 * MINUTE;
+/** Progress goes to the room at most this often. Tests that end in between go as one step. */
+const PROGRESS_MS = 250;
 
 export class JudgeSlot extends DurableObject<Env> {
 	private loop: Promise<void> | null = null;
@@ -121,18 +124,79 @@ export class JudgeSlot extends DurableObject<Env> {
 		const req = built.request;
 		const runMs =
 			req.limits.timeMode === 'total' ? req.limits.timeMs : req.limits.timeMs * req.tests.length;
+		const progress = this.progressReporter(room, h, built.inputSizes, built.teamId);
 		const res = await this.exchange<JudgeResponse>(
 			room,
 			h,
 			built.files,
 			'/judge',
 			req,
-			3 * runMs + JOB_OVERHEAD_MS
+			3 * runMs + JOB_OVERHEAD_MS,
+			progress.onEvent
 		);
+		await progress.close();
 		if (res === 'lost' || res === 'failed') return null;
 		if (res === 'too long') return judgingError('Judging took longer than the total time cap.');
 		if (res.missing?.length) return judgingError('The judge kept losing test files.');
 		return res;
+	}
+
+	/**
+	 * Turns the agent's events into progress for the room's live views. Rejudges show no progress,
+	 * since nobody is watching them run. Sends at most every PROGRESS_MS, in order, and a failure
+	 * to send never stops judging.
+	 */
+	private progressReporter(room: string, h: Handout, inputSizes: number[], teamId: string | null) {
+		if (h.rejudgeId) return { onEvent: undefined, close: async () => {} };
+		const rooms = roomStub(this.env, room);
+		const shares = testShares(inputSizes);
+		const p: JudgeProgress = { phase: 'compiling', steps: [], next: 0 };
+		let done = 0;
+		let stepStart = Date.now();
+		let pendingTo: number | null = null;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		let chain = Promise.resolve();
+		const send = () => {
+			timer = null;
+			if (pendingTo !== null) {
+				const now = Date.now();
+				p.steps.push({ to: pendingTo, ms: now - stepStart });
+				stepStart = now;
+				pendingTo = null;
+			}
+			const copy = structuredClone(p);
+			chain = chain.then(() =>
+				rooms.progress(room, h, copy, teamId).then(
+					() => {},
+					(e: unknown) => console.warn('progress not sent', this.name, e)
+				)
+			);
+		};
+		const soon = () => (timer ??= setTimeout(send, PROGRESS_MS));
+		const onEvent = (e: JudgeEvent) => {
+			if (e.event === 'compiled') {
+				p.phase = 'running';
+				p.next = shares[0] ?? 1;
+				stepStart = Date.now();
+				soon();
+			} else if (e.event === 'test') {
+				done++;
+				pendingTo = shares[done - 1] ?? 1;
+				p.next = shares[done] ?? 1;
+				if (done >= shares.length) p.phase = 'checking';
+				soon();
+			}
+		};
+		return {
+			onEvent,
+			close: async () => {
+				if (timer) {
+					clearTimeout(timer);
+					send();
+				}
+				await chain;
+			}
+		};
 	}
 
 	/** Runs a sample run, custom input or test box query. Null means it went back to the queue. */
@@ -168,7 +232,8 @@ export class JudgeSlot extends DurableObject<Env> {
 		files: string[],
 		path: string,
 		body: unknown,
-		capMs: number
+		capMs: number,
+		onEvent?: (e: JudgeEvent) => void
 	): Promise<T | 'lost' | 'failed' | 'too long'> {
 		const rooms = roomStub(this.env, room);
 		const abort = new AbortController();
@@ -182,11 +247,11 @@ export class JudgeSlot extends DurableObject<Env> {
 		}, MINUTE);
 		try {
 			await this.upload(files, abort.signal);
-			let res = await this.post<T>(path, body, abort.signal, capMs);
+			let res = await this.post<T>(path, body, abort.signal, capMs, onEvent);
 			if (res.missing?.length) {
 				// The agent dropped files from its cache in between. Send them again, once.
 				await this.upload(res.missing, abort.signal);
-				res = await this.post<T>(path, body, abort.signal, capMs);
+				res = await this.post<T>(path, body, abort.signal, capMs, onEvent);
 			}
 			return res;
 		} catch (e) {
@@ -227,12 +292,16 @@ export class JudgeSlot extends DurableObject<Env> {
 		}
 	}
 
-	/** Posts a job, capped at `capMs` (PLAN.md section 4.1). */
+	/**
+	 * Posts a job, capped at `capMs` (PLAN.md section 4.1). With `onEvent`, the answer is a stream
+	 * of events, one JSON object per line, ending with the result.
+	 */
 	private async post<T>(
 		path: string,
 		body: unknown,
 		signal: AbortSignal,
-		capMs: number
+		capMs: number,
+		onEvent?: (e: JudgeEvent) => void
 	): Promise<T> {
 		const cap = AbortSignal.timeout(capMs);
 		const both = AbortSignal.any([signal, cap]);
@@ -244,7 +313,8 @@ export class JudgeSlot extends DurableObject<Env> {
 				signal: both
 			});
 			if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
-			return (await res.json()) as T;
+			if (!onEvent) return (await res.json()) as T;
+			return (await readEvents(res, onEvent)) as T;
 		} catch (e) {
 			if (cap.aborted && !signal.aborted)
 				throw Object.assign(new Error('too long'), { tooLong: true });
@@ -362,5 +432,26 @@ export class JudgeSlot extends DurableObject<Env> {
 		this.loop ??= this.run().finally(() => (this.loop = null));
 		this.ctx.waitUntil(this.loop);
 		await this.ctx.storage.setAlarm(Date.now() + MINUTE);
+	}
+}
+
+/** Reads a judge stream, passing each event on, and returns the result from its last line. */
+async function readEvents(res: Response, onEvent: (e: JudgeEvent) => void) {
+	if (!res.body) throw new Error('The judge sent no body.');
+	const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+	let buf = '';
+	for (;;) {
+		const { value, done } = await reader.read();
+		if (value) buf += value;
+		let nl: number;
+		while ((nl = buf.indexOf('\n')) >= 0) {
+			const line = buf.slice(0, nl).trim();
+			buf = buf.slice(nl + 1);
+			if (!line) continue;
+			const e = JSON.parse(line) as JudgeEvent;
+			if (e.event === 'done') return e.result;
+			onEvent(e);
+		}
+		if (done) throw new Error('The judge stream ended without a result.');
 	}
 }

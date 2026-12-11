@@ -68,6 +68,15 @@ export type JudgeResponse = {
 	missing?: string[];
 };
 
+/**
+ * One line of POST /judge's stream: "compiled" once the program built and the tests start, "test"
+ * after each test, and "done" last with the whole result.
+ */
+export type JudgeEvent =
+	| { event: 'compiled' }
+	| { event: 'test'; ord: number; verdict: string; wallMs?: number }
+	| { event: 'done'; result: JudgeResponse };
+
 /** Runs nobody records: sample runs, custom input and test box queries. POST /run. */
 export type RunRequest = {
 	kind: 'standard' | 'interactive' | 'testbox';

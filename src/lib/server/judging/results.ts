@@ -95,7 +95,7 @@ export async function buildRequest(
 	db: Db,
 	h: Handout,
 	getText: (hash: string) => Promise<string | null>
-): Promise<{ request: JudgeRequest; files: string[] } | { error: string }> {
+): Promise<Built | { error: string }> {
 	if (h.test) {
 		const t = h.test;
 		const [versionRow] = await db
@@ -120,7 +120,7 @@ export async function buildRequest(
 	if (!ctx) return { error: 'The submission or its problem version is missing.' };
 	const source = await getText(ctx.sub.sourceHash);
 	if (source === null) return { error: 'The source file is missing from storage.' };
-	return requestFor(db, {
+	const built = await requestFor(db, {
 		problemId: ctx.sub.problemId,
 		version: ctx.version,
 		versionRow: ctx.versionRow,
@@ -128,7 +128,19 @@ export async function buildRequest(
 		languageId: ctx.sub.languageId,
 		source
 	});
+	return 'error' in built ? built : { ...built, teamId: ctx.sub.teamId };
 }
+
+/**
+ * A judge request with what the slot needs besides: every file it reads, each test's input size
+ * for the progress bar, and the team to send progress to (null outside contests).
+ */
+export type Built = {
+	request: JudgeRequest;
+	files: string[];
+	inputSizes: number[];
+	teamId: string | null;
+};
 
 /** The judge request for some source against a problem version. Shared by every kind of job. */
 async function requestFor(
@@ -141,7 +153,7 @@ async function requestFor(
 		languageId: string;
 		source: string;
 	}
-): Promise<{ request: JudgeRequest; files: string[] } | { error: string }> {
+): Promise<Built | { error: string }> {
 	const { versionRow, settings, source } = j;
 	const programs = judgingPrograms(versionRow.kind, versionRow.programs);
 	if (versionRow.kind === 'interactive' && !programs.interactor) {
@@ -191,7 +203,12 @@ async function requestFor(
 		request[role] = p.program;
 		files.push(...p.files);
 	}
-	return { request, files: [...new Set(files)] };
+	return {
+		request,
+		files: [...new Set(files)],
+		inputSizes: tests.map((t) => t.inputSize),
+		teamId: null
+	};
 }
 
 /** A result with no tests run, for jobs that couldn't be judged. */

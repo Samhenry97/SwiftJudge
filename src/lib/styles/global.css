@@ -151,6 +151,40 @@ pre,
 	padding: 0 1.25rem;
 }
 
+/*
+ * Problem pages, where you read and write code, use nearly the whole screen. The header and
+ * contest tabs widen with them.
+ */
+:root:has(.solve-layout) {
+	--content: 112rem;
+}
+.solve-layout {
+	display: grid;
+	grid-template-columns: minmax(22rem, 40rem) minmax(0, 1fr);
+	gap: 2.5rem;
+	align-items: start;
+}
+/* The editor side stays in view while you scroll the statement. */
+.solve-layout > .work {
+	position: sticky;
+	top: 1rem;
+	max-height: calc(100dvh - 2rem);
+	overflow-y: auto;
+	/* Room for outlines' offset shadows, which the scroll box would clip. */
+	padding: 0 6px 6px 0;
+	scrollbar-width: thin;
+}
+@media (max-width: 60rem) {
+	.solve-layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.solve-layout > .work {
+		position: static;
+		max-height: none;
+		overflow: visible;
+	}
+}
+
 .narrow {
 	max-width: 26rem;
 }

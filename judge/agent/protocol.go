@@ -103,6 +103,16 @@ type TestResult struct {
 	TranscriptTruncated bool    `json:"transcriptTruncated,omitempty"`
 }
 
+// ProgressEvent is one line of POST /judge's stream: "compiled" once the program built and the
+// tests start, then "test" after each test, then "done" with the whole result.
+type ProgressEvent struct {
+	Event   string         `json:"event"`
+	Ord     int            `json:"ord,omitempty"`
+	Verdict string         `json:"verdict,omitempty"`
+	WallMs  int            `json:"wallMs,omitempty"`
+	Result  *JudgeResponse `json:"result,omitempty"`
+}
+
 type JudgeResponse struct {
 	Verdict string        `json:"verdict"`
 	Compile CompileResult `json:"compile"`
