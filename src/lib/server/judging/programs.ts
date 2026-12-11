@@ -27,7 +27,9 @@ export function agentProgram(
 	if (!lang) return { error: `The ${what}'s language ${ref.languageId} is missing.` };
 	return {
 		program: {
-			sourceName: ref.fileName,
+			// Saved under the language's own file name, since its commands name that file (main.py,
+			// Main.java), whatever the program was called when it was uploaded.
+			sourceName: lang.sourceName,
 			sourceHash: ref.hash,
 			extraFiles: ref.extraFiles ?? [],
 			compileCmd: lang.compileCmd,

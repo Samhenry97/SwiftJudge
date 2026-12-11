@@ -50,7 +50,17 @@ function startJudge() {
 
 const judge = startJudge();
 const children = [
-	run('pnpm', ['exec', 'wrangler', 'dev', '-c', durableConfig(), '--port', String(DO_PORT), '--inspector-port', '9239']),
+	run('pnpm', [
+		'exec',
+		'wrangler',
+		'dev',
+		'-c',
+		durableConfig(),
+		'--port',
+		String(DO_PORT),
+		'--inspector-port',
+		'9239'
+	]),
 	// Extra arguments go to vite, like `pnpm dev --port 5175`.
 	run('pnpm', ['exec', 'vite', 'dev', ...process.argv.slice(2)])
 ];
