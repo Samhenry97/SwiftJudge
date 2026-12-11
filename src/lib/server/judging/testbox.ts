@@ -29,7 +29,9 @@ export async function queryCount(db: Db, who: Asker, problemId: string): Promise
 export const queriesLeft = (cap: number | null, used: number) =>
 	cap === null ? null : Math.max(0, cap - used);
 
-const keys = (id: string) => ({ input: `testbox/${id}/input`, output: `testbox/${id}/output` });
+/** Where a query's input or output lives in R2. */
+export const queryKey = (id: string, which: 'input' | 'output') => `testbox/${id}/${which}`;
+const keys = (id: string) => ({ input: queryKey(id, 'input'), output: queryKey(id, 'output') });
 
 /** Saves a finished query. */
 export async function logQuery(
@@ -70,7 +72,9 @@ export async function logQuery(
 /** How much of each input and output the query list shows. */
 const PREVIEW_BYTES = 4096;
 
-async function preview(files: Pick<R2Bucket, 'get'>, key: string) {
+async function preview(files: Pick<R2Bucket, 'get'>, key: string, bytes: number) {
+	// A range read on an empty object fails.
+	if (bytes === 0) return '';
 	const o = await files.get(key, { range: { offset: 0, length: PREVIEW_BYTES } });
 	return o ? o.text() : '';
 }
@@ -98,8 +102,8 @@ export async function recentQueries(
 		rows.map(async (r) => {
 			const k = keys(r.id);
 			const [input, output] = await Promise.all([
-				preview(files, k.input),
-				preview(files, k.output)
+				preview(files, k.input, r.inputBytes),
+				preview(files, k.output, r.outputBytes)
 			]);
 			return {
 				id: r.id,

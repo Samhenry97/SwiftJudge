@@ -7,7 +7,8 @@
 	const tabs = $derived([
 		{ href: base, label: 'Queue' },
 		{ href: `${base}/submissions`, label: 'Submissions' },
-		{ href: `${base}/rejudges`, label: 'Rejudges' }
+		{ href: `${base}/rejudges`, label: 'Rejudges' },
+		...(data.hasTestbox ? [{ href: `${base}/queries`, label: 'Test box queries' }] : [])
 	]);
 </script>
 
