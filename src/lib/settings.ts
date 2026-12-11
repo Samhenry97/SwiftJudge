@@ -50,6 +50,12 @@ export interface ContestOnlySettings {
 		sourceKb: number;
 	};
 	showTags: boolean;
+	/** Aliases instead of team names for teams and the audience (PLAN.md section 9.4). */
+	maskNames: boolean;
+	/** Show real names once the public board unfreezes, without an admin doing it. */
+	unmaskOnUnfreeze: boolean;
+	/** Locks the audience projector to a colour mode. */
+	projectorTheme: 'auto' | 'light' | 'dark';
 	/** Judge containers per lane (PLAN.md section 3). */
 	pools: { judge: number; box: number };
 	/** Language IDs turned off for this contest. Site-wide disabled languages are off everywhere. */
@@ -93,6 +99,9 @@ export const SYSTEM_DEFAULTS: Settings = {
 		sourceKb: 64
 	},
 	showTags: false,
+	maskNames: false,
+	unmaskOnUnfreeze: false,
+	projectorTheme: 'auto',
 	pools: { judge: 8, box: 2 },
 	disabledLanguages: []
 };
@@ -284,6 +293,13 @@ export function parseContestSettings(input: unknown): Parsed<ContestOverrides> {
 		out.rateLimits = o;
 	}
 	if (typeof input.showTags === 'boolean') out.showTags = input.showTags;
+	if (typeof input.maskNames === 'boolean') out.maskNames = input.maskNames;
+	if (typeof input.unmaskOnUnfreeze === 'boolean') out.unmaskOnUnfreeze = input.unmaskOnUnfreeze;
+	if (input.projectorTheme !== undefined) {
+		if (['auto', 'light', 'dark'].includes(input.projectorTheme as string)) {
+			out.projectorTheme = input.projectorTheme as Settings['projectorTheme'];
+		} else bad('Pick auto, light or dark for the projector.');
+	}
 	if (input.pools !== undefined && isPlainObject(input.pools)) {
 		const p = input.pools;
 		const o: ContestOverrides['pools'] = {};

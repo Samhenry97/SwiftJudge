@@ -11,6 +11,7 @@ import {
 	touchClaim
 } from '#lib/server/judging/review.ts';
 import { pokeRoom } from '#lib/server/judging/stubs.ts';
+import { boardChanged } from '#lib/server/live-views.ts';
 import { field } from '#lib/server/forms.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -85,7 +86,9 @@ export const actions: Actions = {
 			note: field(form, 'note', 2000),
 			rowVersion: Number(field(form, 'rowVersion', 12))
 		});
-		return r.ok ? { done: 'Published.' } : fail(409, { error: r.error });
+		if (!r.ok) return fail(409, { error: r.error });
+		await boardChanged(env, contest.id);
+		return { done: 'Published.' };
 	},
 
 	rejudge: async (event) => {

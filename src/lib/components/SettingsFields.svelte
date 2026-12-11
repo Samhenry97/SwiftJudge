@@ -286,6 +286,47 @@
 	</fieldset>
 
 	<fieldset>
+		<legend>Scoreboard</legend>
+		<div class="grid">
+			<label class="field">
+				<span>Hide team names behind aliases</span>
+				<select
+					name="maskNames"
+					value={own.maskNames === undefined ? '' : own.maskNames ? 'yes' : 'no'}
+				>
+					<option value="">Inherit ({yesNo(inherited.maskNames)})</option>
+					<option value="yes">Yes</option>
+					<option value="no">No</option>
+				</select>
+			</label>
+			<label class="field">
+				<span>Show real names when the board unfreezes</span>
+				<select
+					name="unmaskOnUnfreeze"
+					value={own.unmaskOnUnfreeze === undefined ? '' : own.unmaskOnUnfreeze ? 'yes' : 'no'}
+				>
+					<option value="">Inherit ({yesNo(inherited.unmaskOnUnfreeze)})</option>
+					<option value="yes">Yes</option>
+					<option value="no">No</option>
+				</select>
+			</label>
+			<label class="field">
+				<span>Projector colours</span>
+				<select name="projectorTheme" value={own.projectorTheme ?? ''}>
+					<option value="">
+						Inherit ({inherited.projectorTheme === 'auto'
+							? 'follow the device'
+							: inherited.projectorTheme})
+					</option>
+					<option value="auto">Follow the device</option>
+					<option value="light">Light</option>
+					<option value="dark">Dark</option>
+				</select>
+			</label>
+		</div>
+	</fieldset>
+
+	<fieldset>
 		<legend>Teams</legend>
 		<label class="field narrow-field">
 			<span>Show problem tags to teams</span>

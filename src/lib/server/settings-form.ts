@@ -108,6 +108,9 @@ export function contestSettingsFromForm(
 			sourceKb: intOf(form, 'sourceKb')
 		},
 		showTags: boolOf(form, 'showTags'),
+		maskNames: boolOf(form, 'maskNames'),
+		unmaskOnUnfreeze: boolOf(form, 'unmaskOnUnfreeze'),
+		projectorTheme: str(form, 'projectorTheme') || undefined,
 		pools: { judge: intOf(form, 'pools.judge'), box: intOf(form, 'pools.box') },
 		disabledLanguages: languageIds.filter((id) => form.get(`lang.${id}`) !== 'on')
 	};

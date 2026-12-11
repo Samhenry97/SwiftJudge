@@ -87,6 +87,10 @@ export const contests = sqliteTable(
 		freezeAtMs: integer(),
 		settings: text({ mode: 'json' }).notNull().default({}),
 		audienceToken: text().notNull(),
+		/** When an admin unfroze the public board (PLAN.md section 9.2). */
+		unfrozenAt: integer(),
+		/** When an admin showed real names on a masked board (section 9.4). */
+		namesShownAt: integer(),
 		/** Contest logins stop working once a contest is closed. */
 		state: text({ enum: ['setup', 'ready', 'closed'] })
 			.notNull()
@@ -95,6 +99,20 @@ export const contests = sqliteTable(
 		createdAt: now()
 	},
 	(t) => [uniqueIndex('contests_slug').on(t.slug)]
+);
+
+/** Clock pauses (PLAN.md section 10). An open pause has no `resumedAt`. */
+export const contestPauses = sqliteTable(
+	'contest_pauses',
+	{
+		id: text().primaryKey(),
+		contestId: text()
+			.notNull()
+			.references(() => contests.id),
+		pausedAt: integer().notNull(),
+		resumedAt: integer()
+	},
+	(t) => [index('contest_pauses_contest').on(t.contestId, t.pausedAt)]
 );
 
 export const contestLogins = sqliteTable(
