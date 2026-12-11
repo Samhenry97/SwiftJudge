@@ -3,9 +3,12 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -16,8 +19,48 @@ type fakeSandbox struct {
 	root string
 	dirs map[int]string
 	// run decides what a run does. It may write files in the box.
-	run   func(spec RunSpec, dir string) Meta
+	run func(spec RunSpec, dir string) Meta
+	// start plays an interactive program, reading and writing its pipes like a process would.
+	start func(spec RunSpec, dir string, stdin io.Reader, stdout io.Writer) Meta
+	mu    sync.Mutex
 	calls []RunSpec
+}
+
+type fakeProc struct{ done chan Meta }
+
+func (p *fakeProc) Wait() (Meta, error) { return <-p.done, nil }
+
+// Start keeps its own copies of the pipe ends, like a real process, since the caller closes its
+// copies straight after.
+func (s *fakeSandbox) Start(spec RunSpec, stdin, stdout *os.File) (Proc, error) {
+	s.mu.Lock()
+	s.calls = append(s.calls, spec)
+	dir := s.dirs[spec.Box]
+	s.mu.Unlock()
+	in, err := dup(stdin)
+	if err != nil {
+		return nil, err
+	}
+	out, err := dup(stdout)
+	if err != nil {
+		return nil, err
+	}
+	p := &fakeProc{done: make(chan Meta, 1)}
+	go func() {
+		m := s.start(spec, dir, in, out)
+		in.Close()
+		out.Close()
+		p.done <- m
+	}()
+	return p, nil
+}
+
+func dup(f *os.File) (*os.File, error) {
+	fd, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), f.Name()), nil
 }
 
 func (s *fakeSandbox) Init(box int) (string, error) {
@@ -40,7 +83,9 @@ func (s *fakeSandbox) Cleanup(box int) {
 func (s *fakeSandbox) Owner(int) (int, int) { return -1, -1 }
 
 func (s *fakeSandbox) Run(spec RunSpec) (Meta, error) {
+	s.mu.Lock()
 	s.calls = append(s.calls, spec)
+	s.mu.Unlock()
 	return s.run(spec, s.dirs[spec.Box]), nil
 }
 
@@ -390,8 +435,12 @@ func TestMemoryPlaceholder(t *testing.T) {
 func TestUnsupportedKind(t *testing.T) {
 	f := newFixture(t)
 	req := request(nil)
-	req.Kind = "interactive"
+	req.Kind = "quantum"
 	if res := f.j.Run(req); res.Verdict != "JE" {
 		t.Fatalf("%+v", res)
+	}
+	req.Kind = "interactive"
+	if res := f.j.Run(req); res.Verdict != "JE" || !strings.Contains(res.JudgeMessage, "no interactor") {
+		t.Fatalf("interactive with no interactor: %+v", res)
 	}
 }

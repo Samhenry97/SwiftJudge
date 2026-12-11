@@ -37,6 +37,14 @@ type Sandbox interface {
 	Run(spec RunSpec) (Meta, error)
 	// Owner is the user and group files in the box must belong to.
 	Owner(box int) (uid, gid int)
+	// Start runs a program with the given files as its stdin and stdout, for interactive
+	// problems. Leave Stdin and Stdout empty in the spec.
+	Start(spec RunSpec, stdin, stdout *os.File) (Proc, error)
+}
+
+// Proc is a program started with Sandbox.Start.
+type Proc interface {
+	Wait() (Meta, error)
 }
 
 // DataDir is where cached test files live, mounted read-only at /data in every box.
@@ -78,6 +86,53 @@ func (s *Isolate) Owner(box int) (int, int) {
 }
 
 func (s *Isolate) Run(spec RunSpec) (Meta, error) {
+	args, metaPath := s.args(spec)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(spec.WallMs+30_000)*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "isolate", args...)
+	out, err := cmd.CombinedOutput()
+	return finish(metaPath, err, out)
+}
+
+type isolateProc struct {
+	cmd      *exec.Cmd
+	cancel   context.CancelFunc
+	metaPath string
+	out      *strings.Builder
+}
+
+func (s *Isolate) Start(spec RunSpec, stdin, stdout *os.File) (Proc, error) {
+	args, metaPath := s.args(spec)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(spec.WallMs+30_000)*time.Millisecond)
+	cmd := exec.CommandContext(ctx, "isolate", args...)
+	out := &strings.Builder{}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, out
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return nil, fmt.Errorf("isolate: %v", err)
+	}
+	return &isolateProc{cmd: cmd, cancel: cancel, metaPath: metaPath, out: out}, nil
+}
+
+func (p *isolateProc) Wait() (Meta, error) {
+	defer p.cancel()
+	err := p.cmd.Wait()
+	return finish(p.metaPath, err, []byte(p.out.String()))
+}
+
+func finish(metaPath string, err error, out []byte) (Meta, error) {
+	meta, metaErr := parseMeta(metaPath)
+	if metaErr != nil {
+		// No meta file means isolate itself failed, not the program.
+		if err != nil {
+			return Meta{}, fmt.Errorf("isolate: %v: %s", err, strings.TrimSpace(string(out)))
+		}
+		return Meta{}, metaErr
+	}
+	return meta, nil
+}
+
+func (s *Isolate) args(spec RunSpec) ([]string, string) {
 	metaPath := fmt.Sprintf("/tmp/meta-%d", spec.Box)
 	_ = os.Remove(metaPath)
 	args := []string{
@@ -112,20 +167,7 @@ func (s *Isolate) Run(spec RunSpec) (Meta, error) {
 	}
 	args = append(args, "--run", "--")
 	args = append(args, resolveCommand(spec.Argv)...)
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(spec.WallMs+30_000)*time.Millisecond)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "isolate", args...)
-	out, err := cmd.CombinedOutput()
-	meta, metaErr := parseMeta(metaPath)
-	if metaErr != nil {
-		// No meta file means isolate itself failed, not the program.
-		if err != nil {
-			return Meta{}, fmt.Errorf("isolate: %v: %s", err, strings.TrimSpace(string(out)))
-		}
-		return Meta{}, metaErr
-	}
-	return meta, nil
+	return args, metaPath
 }
 
 // isolate runs argv[0] as given, without searching PATH. Boxes see the same /usr and /bin as the
