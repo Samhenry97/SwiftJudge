@@ -53,7 +53,7 @@ export function solutionWrites(
 						)
 				]
 			: []),
-		...chunks(rows, 10).map((c) => db.insert(problemSolutions).values(c))
+		...chunks(problemSolutions, rows).map((c) => db.insert(problemSolutions).values(c))
 	];
 }
 

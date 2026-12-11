@@ -142,8 +142,8 @@ export async function importIntoProblem(
 			.delete(problemFiles)
 			.where(and(eq(problemFiles.problemId, problem.id), eq(problemFiles.version, version))),
 		...chunks(
-			s.files.map((f) => ({ ...f, problemId: problem.id, version })),
-			7
+			problemFiles,
+			s.files.map((f) => ({ ...f, problemId: problem.id, version }))
 		).map((c) => db.insert(problemFiles).values(c)),
 		// Solutions belong to the problem, not the version. The package's replace any with the
 		// same name and leave the rest.

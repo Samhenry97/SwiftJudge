@@ -9,7 +9,18 @@
  * an admin moves them.
  */
 import { error } from '@sveltejs/kit';
-import { and, asc, desc, eq, inArray, or, sql, type SQLWrapper } from 'drizzle-orm';
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	getTableColumns,
+	inArray,
+	or,
+	sql,
+	type SQLWrapper,
+	type Table
+} from 'drizzle-orm';
 import type { BatchItem } from 'drizzle-orm/batch';
 import type { Db } from './db/index.ts';
 import {
@@ -38,9 +49,12 @@ export type Problem = typeof problems.$inferSelect;
 export type ProblemVersion = typeof problemVersions.$inferSelect;
 export type ProblemTest = typeof problemTests.$inferSelect;
 
-/** D1 allows 100 bound parameters per statement, so multi-row inserts go in chunks. */
-export function chunks<T>(rows: T[], columns: number): T[][] {
-	const size = Math.max(1, Math.floor(99 / columns));
+/**
+ * D1 allows 100 bound parameters per statement, so multi-row inserts go in chunks. Drizzle binds
+ * a value for every column of the table, so the chunk size comes from the table itself.
+ */
+export function chunks<T>(table: Table, rows: T[]): T[][] {
+	const size = Math.max(1, Math.floor(100 / Object.keys(getTableColumns(table)).length));
 	const out: T[][] = [];
 	for (let i = 0; i < rows.length; i += size) out.push(rows.slice(i, i + size));
 	return out;
@@ -379,12 +393,12 @@ export function insertProblem(
 
 function testInserts(db: Db, problemId: string, version: number, tests: NewTest[]) {
 	const rows = tests.map((t, i) => ({ ...t, problemId, version, ord: i + 1 }));
-	return chunks(rows, 9).map((c) => db.insert(problemTests).values(c));
+	return chunks(problemTests, rows).map((c) => db.insert(problemTests).values(c));
 }
 
 function fileInserts(db: Db, problemId: string, version: number, files: NewFile[]) {
 	const rows = files.map((f) => ({ ...f, problemId, version }));
-	return chunks(rows, 7).map((c) => db.insert(problemFiles).values(c));
+	return chunks(problemFiles, rows).map((c) => db.insert(problemFiles).values(c));
 }
 
 /**
