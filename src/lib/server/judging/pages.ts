@@ -90,7 +90,8 @@ export async function submissionDetail(db: Db, contestId: string, id: string) {
 			team: teams.name,
 			language: languages.name,
 			sourceName: languages.sourceName,
-			title: problemVersions.title
+			title: problemVersions.title,
+			kind: problemVersions.kind
 		})
 		.from(submissions)
 		.innerJoin(teams, eq(teams.id, submissions.teamId))

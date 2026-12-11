@@ -11,7 +11,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import { getDb } from '../db/index.ts';
 import { blobKey } from '../blobs.ts';
-import type { JudgeRequest, JudgeResponse } from '../judging/protocol.ts';
+import type { JudgeResponse, RunResponse } from '../judging/protocol.ts';
+import { runCapMs } from '../judging/runs.ts';
 import { buildRequest, judgingError, type Handout } from '../judging/results.ts';
 import { parseSlotName } from '../judging/rules.ts';
 import { fleetStub, maxJudges, roomStub } from '../judging/stubs.ts';
@@ -83,8 +84,13 @@ export class JudgeSlot extends DurableObject<Env> {
 				await rooms.giveBack(room, h, true);
 				break;
 			}
-			const result = await this.judge(room, h);
-			if (result) await rooms.finish(room, h, result);
+			if (h.run) {
+				const result = await this.runOnce(room, h);
+				if (result) await rooms.finishRun(room, h, result);
+			} else {
+				const result = await this.judge(room, h);
+				if (result) await rooms.finish(room, h, result);
+			}
 			this.ctx.storage.kv.put('lastWork', Date.now());
 		}
 		await this.setIdleAlarm();
@@ -92,14 +98,65 @@ export class JudgeSlot extends DurableObject<Env> {
 
 	/** Judges one job. Null means the container failed, so the job went back to the queue. */
 	private async judge(room: string, h: Handout): Promise<JudgeResponse | null> {
-		const rooms = roomStub(this.env, room);
 		const db = getDb(this.env.DB);
 		const built = await buildRequest(db, h, async (hash) => {
 			const o = await this.env.FILES.get(blobKey(hash));
 			return o ? o.text() : null;
 		});
 		if ('error' in built) return judgingError(built.error);
+		const req = built.request;
+		const runMs =
+			req.limits.timeMode === 'total' ? req.limits.timeMs : req.limits.timeMs * req.tests.length;
+		const res = await this.exchange<JudgeResponse>(
+			room,
+			h,
+			built.files,
+			'/judge',
+			req,
+			3 * runMs + JOB_OVERHEAD_MS
+		);
+		if (res === 'lost' || res === 'failed') return null;
+		if (res === 'too long') return judgingError('Judging took longer than the total time cap.');
+		if (res.missing?.length) return judgingError('The judge kept losing test files.');
+		return res;
+	}
 
+	/** Runs a sample run, custom input or test box query. Null means it went back to the queue. */
+	private async runOnce(room: string, h: Handout): Promise<RunResponse | null> {
+		const job = h.run!;
+		const res = await this.exchange<RunResponse>(
+			room,
+			h,
+			job.files,
+			'/run',
+			job.request,
+			runCapMs(job.request)
+		);
+		const fail = (error: string): RunResponse => ({
+			compile: { ok: true, output: '', timeMs: 0 },
+			results: [],
+			error
+		});
+		if (res === 'lost' || res === 'failed') return null;
+		if (res === 'too long') return fail('The run took too long.');
+		if (res.missing?.length) return fail('The judge kept losing files.');
+		return res;
+	}
+
+	/**
+	 * Sends a job to the agent: uploads the files it lacks, posts it, and keeps the lease alive
+	 * meanwhile. "lost" means the room gave the job to another slot, "failed" that the container
+	 * failed and the job went back to the queue, "too long" that it passed `capMs`.
+	 */
+	private async exchange<T extends { missing?: string[] }>(
+		room: string,
+		h: Handout,
+		files: string[],
+		path: string,
+		body: unknown,
+		capMs: number
+	): Promise<T | 'lost' | 'failed' | 'too long'> {
+		const rooms = roomStub(this.env, room);
 		const abort = new AbortController();
 		// Keep the lease alive, and stop if the room gave the job to someone else.
 		const renew = setInterval(async () => {
@@ -110,25 +167,24 @@ export class JudgeSlot extends DurableObject<Env> {
 			}
 		}, MINUTE);
 		try {
-			await this.upload(built.files, abort.signal);
-			let res = await this.post(built.request, abort.signal);
+			await this.upload(files, abort.signal);
+			let res = await this.post<T>(path, body, abort.signal, capMs);
 			if (res.missing?.length) {
 				// The agent dropped files from its cache in between. Send them again, once.
 				await this.upload(res.missing, abort.signal);
-				res = await this.post(built.request, abort.signal);
+				res = await this.post<T>(path, body, abort.signal, capMs);
 			}
-			if (res.missing?.length) return judgingError('The judge kept losing test files.');
 			return res;
 		} catch (e) {
-			if (abort.signal.reason === 'lease lost') return null;
+			if (abort.signal.reason === 'lease lost') return 'lost';
 			if ((e as { tooLong?: boolean }).tooLong) {
-				await this.stopContainer('judging took too long');
-				return judgingError('Judging took longer than the total time cap.');
+				await this.stopContainer('job took too long');
+				return 'too long';
 			}
 			console.error('judge container failed', this.name, e);
 			await this.stopContainer('judge failed');
 			await rooms.giveBack(room, h);
-			return null;
+			return 'failed';
 		} finally {
 			clearInterval(renew);
 		}
@@ -157,21 +213,24 @@ export class JudgeSlot extends DurableObject<Env> {
 		}
 	}
 
-	/** Runs the job, capped at 3 times the time limits plus compiling (PLAN.md section 4.1). */
-	private async post(req: JudgeRequest, signal: AbortSignal): Promise<JudgeResponse> {
-		const runMs =
-			req.limits.timeMode === 'total' ? req.limits.timeMs : req.limits.timeMs * req.tests.length;
-		const cap = AbortSignal.timeout(3 * runMs + JOB_OVERHEAD_MS);
+	/** Posts a job, capped at `capMs` (PLAN.md section 4.1). */
+	private async post<T>(
+		path: string,
+		body: unknown,
+		signal: AbortSignal,
+		capMs: number
+	): Promise<T> {
+		const cap = AbortSignal.timeout(capMs);
 		const both = AbortSignal.any([signal, cap]);
 		try {
-			const res = await this.agent('/judge', {
+			const res = await this.agent(path, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(req),
+				body: JSON.stringify(body),
 				signal: both
 			});
-			if (!res.ok) throw new Error(`judge: ${res.status} ${await res.text()}`);
-			return (await res.json()) as JudgeResponse;
+			if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
+			return (await res.json()) as T;
 		} catch (e) {
 			if (cap.aborted && !signal.aborted)
 				throw Object.assign(new Error('too long'), { tooLong: true });

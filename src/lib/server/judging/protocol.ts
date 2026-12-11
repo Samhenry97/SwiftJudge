@@ -16,7 +16,7 @@ export type AgentProgram = {
 };
 
 export type JudgeRequest = {
-	/** Only "standard" for now. Interactive and test box problems arrive in step 7. */
+	/** "standard", "interactive" or "testbox". Test box problems judge like standard ones. */
 	kind: string;
 	submission: AgentProgram;
 	limits: {
@@ -28,9 +28,14 @@ export type JudgeRequest = {
 	};
 	comparison: { lenientWhitespace: boolean; floatAbs: number | null; floatRel: number | null };
 	checker?: AgentProgram;
+	/** Kattis interactor, for interactive problems. */
+	interactor?: AgentProgram;
 	tests: { ord: number; inputHash: string; answerHash: string }[];
 	keepOutputBytes: number;
 };
+
+/** One piece of an interactive exchange: "s" is the submission's output, "i" the interactor's. */
+export type Chunk = { from: 's' | 'i'; text: string };
 
 export type AgentTestResult = {
 	ord: number;
@@ -47,6 +52,9 @@ export type AgentTestResult = {
 	outputBytes: number;
 	stderr?: string;
 	outputTruncated?: boolean;
+	/** Interactive problems, failing tests only. */
+	transcript?: Chunk[];
+	transcriptTruncated?: boolean;
 };
 
 export type JudgeResponse = {
@@ -57,6 +65,46 @@ export type JudgeResponse = {
 	memoryKb: number;
 	forceHold: boolean;
 	judgeMessage?: string;
+	missing?: string[];
+};
+
+/** Runs nobody records: sample runs, custom input and test box queries. POST /run. */
+export type RunRequest = {
+	kind: 'standard' | 'interactive' | 'testbox';
+	/** Unused for test box queries, which run `program`. */
+	submission: AgentProgram;
+	limits: JudgeRequest['limits'];
+	comparison: JudgeRequest['comparison'];
+	checker?: AgentProgram;
+	interactor?: AgentProgram;
+	/** The test box's hidden program. */
+	program?: AgentProgram;
+	inputs: { input?: string; inputHash?: string; answerHash?: string }[];
+	keepOutputBytes: number;
+};
+
+export type RunResult = {
+	/** Empty when the run was clean and there was no answer to check. */
+	verdict: string;
+	message?: string;
+	timeMs: number;
+	wallMs: number;
+	memoryKb: number;
+	exitCode: number;
+	signal: number;
+	stdout: string;
+	stdoutBytes: number;
+	stdoutTruncated?: boolean;
+	stderr: string;
+	transcript?: Chunk[];
+	transcriptTruncated?: boolean;
+};
+
+export type RunResponse = {
+	compile: { ok: boolean; output: string; timeMs: number };
+	results: RunResult[];
+	/** Something went wrong on our side. */
+	error?: string;
 	missing?: string[];
 };
 
