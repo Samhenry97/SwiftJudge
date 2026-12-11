@@ -7,7 +7,7 @@ A programming contest system at swiftjudge.com: problems, judging, live scoreboa
 - Step 1, the containers spike, is done. `spike/RESULTS.md` has the findings, and `spike/` holds the throwaway Worker, image and judge agent it used. Nothing from it is deployed.
 - Step 2, the app skeleton, is done and deployed to swiftjudge.com: sign-in (password, Google, GitHub), email confirmation and resets, sessions, roles, contest logins, staff, the activity log, profile pictures with an account menu, and light and dark mode. Google and GitHub sign-in are set up for both production and dev (PLAN.md section 20).
 - Steps 3 to 6 (problems and languages, judging, interactive and test box problems, the practice archive) are deployed, and judging works in Cloudflare containers.
-- Step 7 (live contest: clock, scoring, boards, freeze, divisions, masking, audience and projector) is built on the `step-7-live-contest` branch, not deployed. Its migration, 0008, isn't applied to the live D1. Live boards use WebSockets through `src/lib/server/live.ts`, in front of SvelteKit.
+- Step 7 (live contest: clock, scoring, boards, freeze, divisions, masking, audience and projector) is merged and deployed, with migration 0008 applied. Nobody has checked the board in a browser yet. Live boards use WebSockets through `src/lib/server/live.ts`, in front of SvelteKit.
 - `pnpm dev` runs the Durable Objects in a second Worker and judges with the judge image in local Docker (`scripts/dev.mjs`), so judging works in dev once the image is built. `judge/test/smoke.mjs` tests the image on its own.
 
 ## Stack
