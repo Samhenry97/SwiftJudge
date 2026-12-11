@@ -44,6 +44,7 @@ export const load: PageServerLoad = async (event) => {
 		},
 		letter: d.letter,
 		title: d.title,
+		kind: d.kind,
 		team: d.team,
 		language: d.language,
 		sourceName: d.sourceName,

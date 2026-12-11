@@ -36,7 +36,7 @@ export const load: PageServerLoad = async (event) => {
 			.orderBy(desc(problemVersions.version)),
 		listLanguages(db),
 		listSolutions(db, problem.id),
-		// `vite dev` has no Durable Objects, so test runs only work in a deployed build.
+		// Null when the room can't be reached, for example `vite dev` run without `pnpm dev`.
 		room()
 			.listTestRuns(PRACTICE_ROOM, problem.id)
 			.catch(() => null)
@@ -67,6 +67,7 @@ export const load: PageServerLoad = async (event) => {
 			id: run.id,
 			label: run.label,
 			version: run.version,
+			interactive: version?.kind === 'interactive',
 			language: lang?.name ?? run.languageId,
 			source: run.source,
 			state: run.state,
@@ -145,11 +146,6 @@ export const actions: Actions = {
 		const source = field(form, 'source', 2_000_000);
 		const keep = { languageId, source };
 		if (!versionRow) return fail(400, { ...keep, runError: 'That version is missing.' });
-		if (versionRow.kind !== 'standard')
-			return fail(400, {
-				...keep,
-				runError: 'Test runs work for standard problems only, for now.'
-			});
 		const settings = resolveSettings(SYSTEM_DEFAULTS, null, versionRow.settings);
 		const lang = (await listLanguages(db)).find((l) => l.id === languageId);
 		if (!languageAvailable(lang, settings))
@@ -177,8 +173,6 @@ export const actions: Actions = {
 	runSolutions: async (event) => {
 		const { db, viewer, problem, form, version, versionRow } = await setup(event);
 		if (!versionRow) return fail(400, { solutionError: 'That version is missing.' });
-		if (versionRow.kind !== 'standard')
-			return fail(400, { solutionError: 'Test runs work for standard problems only, for now.' });
 		const ids = form.getAll('solution').map(String);
 		const sols = ids.length
 			? await getSolutions(db, problem.id, ids)

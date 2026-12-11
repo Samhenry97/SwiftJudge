@@ -9,13 +9,13 @@ import type { Lane } from './rules.ts';
 export const PRIORITY = { submission: 0, rejudge: 1, test: 2 } as const;
 
 export type Job = {
-	/** "s:<submission>", "r:<rejudge>:<submission>" or "t:<test run>". */
+	/** "s:<submission>", "r:<rejudge>:<submission>", "t:<test run>" or "x:<run>". */
 	key: string;
 	lane: Lane;
 	priority: number;
 	/** When it was queued, for first in, first out. */
 	at: number;
-	/** Empty for test runs. */
+	/** Empty for test runs and unrecorded runs. */
 	submissionId: string;
 	rejudgeId: string | null;
 	/** A staff test run, which lives in the room's storage instead of D1. */
@@ -30,6 +30,10 @@ export const jobKey = (submissionId: string, rejudgeId: string | null = null) =>
 	rejudgeId ? `r:${rejudgeId}:${submissionId}` : `s:${submissionId}`;
 
 export const testJobKey = (testRunId: string) => `t:${testRunId}`;
+
+/** Unrecorded runs (runs.ts) live only in the room's memory, never in D1. */
+export const runJobKey = (id: string) => `x:${id}`;
+export const isRunJob = (key: string) => key.startsWith('x:');
 
 const order = (a: Job, b: Job) =>
 	a.priority - b.priority || a.at - b.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);

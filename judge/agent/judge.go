@@ -56,7 +56,13 @@ func neededFiles(req JudgeRequest) []string {
 	for _, t := range req.Tests {
 		out = append(out, t.InputHash, t.AnswerHash)
 	}
-	for _, p := range []*Program{&req.Submission, req.Checker} {
+	return append(out, programFiles(&req.Submission, req.Checker, req.Interactor)...)
+}
+
+// programFiles lists the cached files programs read: sources given by hash, and helper files.
+func programFiles(programs ...*Program) []string {
+	var out []string
+	for _, p := range programs {
 		if p == nil {
 			continue
 		}
@@ -75,9 +81,13 @@ func judgeError(msg string) JudgeResponse {
 }
 
 func (j *Judge) Run(req JudgeRequest) JudgeResponse {
-	if req.Kind != "" && req.Kind != "standard" {
-		// Interactive and test box problems come in step 7 (PLAN.md section 7).
-		return judgeError("This judge can't run " + req.Kind + " problems yet.")
+	switch req.Kind {
+	case "", "standard", "testbox", "interactive":
+	default:
+		return judgeError("This judge can't run " + req.Kind + " problems.")
+	}
+	if req.Kind == "interactive" && req.Interactor == nil {
+		return judgeError("The problem is interactive but has no interactor.")
 	}
 	if missing := j.Files.Missing(neededFiles(req)); len(missing) > 0 {
 		return JudgeResponse{Missing: missing, Tests: []TestResult{}}
@@ -98,12 +108,13 @@ func (j *Judge) Run(req JudgeRequest) JudgeResponse {
 		return res
 	}
 
-	var checkerDir string
-	if req.Checker != nil {
-		checkerDir, err = j.prepareChecker(*req.Checker)
-		if err != nil {
-			return judgeError(err.Error())
-		}
+	jb := job{sub: sub, limits: req.Limits, comparison: req.Comparison, snapshot: snapshot,
+		keepOutput: req.KeepOutputBytes, checker: req.Checker, interactor: req.Interactor}
+	if req.Kind != "interactive" {
+		jb.interactor = nil
+	}
+	if err := j.prepareHelpers(&jb); err != nil {
+		return judgeError(err.Error())
 	}
 
 	limit := req.Limits.TimeMs
@@ -140,13 +151,13 @@ func (j *Judge) Run(req JudgeRequest) JudgeResponse {
 				continue
 			}
 		}
-		tr, err := j.runTest(req, t, testLimit, snapshot, checkerDir)
+		tr, err := j.runTest(jb, t, testLimit, true)
 		if err != nil {
 			tr = testRun{TestResult: TestResult{Ord: t.Ord, Verdict: "JE", Message: err.Error()}}
 		}
 		// Near-limit TLEs get one rerun, and the faster run counts (PLAN.md section 4.1).
 		if !total && tr.Verdict == "TLE" && tr.nearLimit {
-			again, err := j.runTest(req, t, testLimit, snapshot, checkerDir)
+			again, err := j.runTest(jb, t, testLimit, true)
 			if err == nil {
 				if again.TimeMs < tr.TimeMs {
 					again.SlowerTimeMs = tr.TimeMs
@@ -197,31 +208,63 @@ func expand(argv []string, baseMemoryMb int) []string {
 	return out
 }
 
-func (j *Judge) runTest(req JudgeRequest, t TestRef, limitMs int, snapshot, checkerDir string) (testRun, error) {
-	sub := req.Submission
+// job is what running a test needs, shared by judging and unrecorded runs.
+type job struct {
+	sub        Program
+	limits     Limits
+	comparison Comparison
+	// The compiled submission, copied into a fresh box for every test.
+	snapshot   string
+	keepOutput int
+	checker    *Program
+	interactor *Program
+	// Compiled helpers, set by prepareHelpers.
+	checkerDir    string
+	interactorDir string
+}
+
+// prepareHelpers compiles the job's checker and interactor, or finds them already compiled.
+func (j *Judge) prepareHelpers(jb *job) error {
+	var err error
+	if jb.interactor != nil {
+		if jb.interactorDir, err = j.prepareProgram(*jb.interactor, "interactor"); err != nil {
+			return err
+		}
+	} else if jb.checker != nil {
+		if jb.checkerDir, err = j.prepareProgram(*jb.checker, "checker"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runTest runs one test. With keepAll false, output and stderr come back only for failing
+// tests. An empty AnswerHash skips checking, so a clean run has an empty verdict.
+func (j *Judge) runTest(jb job, t TestRef, limitMs int, failingOnly bool) (testRun, error) {
+	if jb.interactorDir != "" {
+		return j.runInteractive(jb, t, limitMs, failingOnly)
+	}
+	sub := jb.sub
 	dir, err := j.SB.Init(submissionBox)
 	if err != nil {
 		return testRun{}, err
 	}
+	defer j.SB.Cleanup(submissionBox)
 	uid, gid := j.SB.Owner(submissionBox)
-	if err := copyDir(snapshot, dir, uid, gid); err != nil {
+	if err := copyDir(jb.snapshot, dir, uid, gid); err != nil {
 		return testRun{}, err
 	}
-	extra := limitMs / 4
-	if extra < 200 {
-		extra = 200
-	}
-	outputKb := req.Limits.OutputKb
+	outputKb := jb.limits.OutputKb
 	m, err := j.SB.Run(RunSpec{
 		Box:       submissionBox,
-		Argv:      expand(sub.RunCmd, req.Limits.BaseMemoryMb),
+		Argv:      expand(sub.RunCmd, jb.limits.BaseMemoryMb),
 		Stdin:     j.Files.InBox(t.InputHash),
 		Stdout:    "out.txt",
 		Stderr:    "err.txt",
 		TimeMs:    limitMs,
-		ExtraMs:   extra,
-		WallMs:    limitMs*5/2 + 500,
-		MemoryKb:  req.Limits.MemoryMb * 1024,
+		ExtraMs:   extraTime(limitMs),
+		WallMs:    wallTime(limitMs),
+		MemoryKb:  jb.limits.MemoryMb * 1024,
 		FsizeKb:   outputKb,
 		Processes: sub.MaxProcesses,
 	})
@@ -240,9 +283,9 @@ func (j *Judge) runTest(req JudgeRequest, t TestRef, limitMs int, snapshot, chec
 	if verdict == "TLE" {
 		r.nearLimit = NearLimit(m, limitMs)
 	}
-	if verdict == "" {
-		if checkerDir != "" {
-			verdict, msg, err = j.runChecker(*req.Checker, checkerDir, t, outPath)
+	if verdict == "" && t.AnswerHash != "" {
+		if jb.checkerDir != "" {
+			verdict, msg, err = j.runChecker(*jb.checker, jb.checkerDir, t, outPath)
 			if err != nil {
 				verdict, msg = "JE", err.Error()
 			}
@@ -255,22 +298,32 @@ func (j *Judge) runTest(req JudgeRequest, t TestRef, limitMs int, snapshot, chec
 			if err != nil && !os.IsNotExist(err) {
 				return testRun{}, err
 			}
-			c := Compare(want, got, req.Comparison)
+			c := Compare(want, got, jb.comparison)
 			verdict, msg, r.forceHold = c.Verdict, c.Message, c.ForceHold
 		}
 	}
 	r.Verdict, r.Message = verdict, msg
-	if verdict == "AC" {
+	if verdict == "AC" && failingOnly {
 		r.Stderr = string(cut(stderr, stderrPassing))
 	} else {
 		r.Stderr = string(stderr)
-		keep := req.KeepOutputBytes
-		r.Output = string(readHead(outPath, keep))
-		r.OutputTruncated = outSize > int64(keep)
+		r.Output = string(readHead(outPath, jb.keepOutput))
+		r.OutputTruncated = outSize > int64(jb.keepOutput)
 	}
-	j.SB.Cleanup(submissionBox)
 	return r, nil
 }
+
+// extraTime is how far past the CPU limit isolate lets a program run before killing it, so
+// near-limit runs can be measured and rerun.
+func extraTime(limitMs int) int {
+	if extra := limitMs / 4; extra > 200 {
+		return extra
+	}
+	return 200
+}
+
+// wallTime is the wall-clock backstop, 2.5 times the CPU limit (PLAN.md section 4.1).
+func wallTime(limitMs int) int { return limitMs*5/2 + 500 }
 
 // compile puts a program's files in a fresh box, compiles it if its language needs that, and
 // copies the result to dest.
@@ -338,8 +391,9 @@ func (j *Judge) compile(p Program, baseMemoryMb, box int, dest string) (CompileR
 	return res, nil
 }
 
-// prepareChecker compiles a checker once and keeps it, keyed by its source and command.
-func (j *Judge) prepareChecker(p Program) (string, error) {
+// prepareProgram compiles a checker, interactor or test box program once and keeps it, keyed by
+// its source and commands. What names the program in errors.
+func (j *Judge) prepareProgram(p Program, what string) (string, error) {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s", p.SourceHash, p.SourceName, strings.Join(p.CompileCmd, "\x01"), strings.Join(p.RunCmd, "\x01"))
 	for _, f := range p.ExtraFiles {
@@ -354,7 +408,7 @@ func (j *Judge) prepareChecker(p Program) (string, error) {
 		return "", err
 	}
 	if !res.OK {
-		return "", fmt.Errorf("the checker didn't compile: %s", res.Output)
+		return "", fmt.Errorf("the %s didn't compile: %s", what, res.Output)
 	}
 	if err := os.WriteFile(filepath.Join(dest, ".ok"), nil, 0o644); err != nil {
 		return "", err
@@ -365,28 +419,17 @@ func (j *Judge) prepareChecker(p Program) (string, error) {
 // runChecker runs a Kattis output validator: `checker input answer feedback_dir < team_output`.
 // Exit code 42 accepts and 43 rejects. Anything else is our problem, not the team's.
 func (j *Judge) runChecker(p Program, programDir string, t TestRef, outputPath string) (string, string, error) {
-	dir, err := j.SB.Init(helperBox)
+	dir, feedback, err := j.helperBox(programDir)
 	if err != nil {
 		return "", "", err
 	}
 	defer j.SB.Cleanup(helperBox)
 	uid, gid := j.SB.Owner(helperBox)
-	if err := copyDir(programDir, dir, uid, gid); err != nil {
-		return "", "", err
-	}
-	os.Remove(filepath.Join(dir, ".ok"))
 	if _, err := os.Stat(outputPath); os.IsNotExist(err) {
 		if err := writeOwned(filepath.Join(dir, "team_output"), nil, uid, gid); err != nil {
 			return "", "", err
 		}
 	} else if err := copyOwned(outputPath, filepath.Join(dir, "team_output"), uid, gid); err != nil {
-		return "", "", err
-	}
-	feedback := filepath.Join(dir, "feedback")
-	if err := os.Mkdir(feedback, 0o755); err != nil {
-		return "", "", err
-	}
-	if err := os.Chown(feedback, uid, gid); err != nil {
 		return "", "", err
 	}
 	argv := append(expand(p.RunCmd, checkerMemoryMb), j.Files.InBox(t.InputHash), j.Files.InBox(t.AnswerHash), "feedback/")

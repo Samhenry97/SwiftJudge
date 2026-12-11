@@ -34,7 +34,8 @@ export const load: PageServerLoad = async (event) => {
 			inputSize: t.inputSize,
 			answerSize: t.answerSize,
 			input: t.isSample ? await preview(t.inputHash, t.inputSize) : null,
-			answer: t.isSample ? await preview(t.answerHash, t.answerSize) : null
+			answer: t.isSample ? await preview(t.answerHash, t.answerSize) : null,
+			hasInteraction: !!t.interactionHash
 		}))
 	);
 	return { tests: rows };
@@ -119,9 +120,11 @@ export const actions: Actions = {
 			if (!ans) continue;
 			const base = n.slice(0, -3).replace(/^data\//, '');
 			const isSample = /(^|\/)sample/i.test(base);
-			const [i, a] = await Promise.all([
+			const interaction = files[n.slice(0, -3) + '.interaction'];
+			const [i, a, x] = await Promise.all([
 				putBlob(files[n] as Uint8Array<ArrayBuffer>, 'text/plain'),
-				putBlob(ans as Uint8Array<ArrayBuffer>, 'text/plain')
+				putBlob(ans as Uint8Array<ArrayBuffer>, 'text/plain'),
+				interaction ? putBlob(interaction as Uint8Array<ArrayBuffer>, 'text/plain') : null
 			]);
 			added.push({
 				name: base,
@@ -129,7 +132,8 @@ export const actions: Actions = {
 				inputHash: i.hash,
 				answerHash: a.hash,
 				inputSize: i.size,
-				answerSize: a.size
+				answerSize: a.size,
+				interactionHash: x?.hash ?? null
 			});
 		}
 		if (!added.length)

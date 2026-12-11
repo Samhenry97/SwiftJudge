@@ -24,12 +24,18 @@
 	/**
 	 * Per-test verdicts, times and memory, with a diff of expected and actual output for failing
 	 * tests. `fileBase` serves `<fileBase>/<ord>/input`, `answer` and `output`, with `?offset=` for
-	 * pieces and `?download` for the whole file.
+	 * pieces and `?download` for the whole file. For an interactive problem, `output` is the
+	 * transcript instead.
 	 */
 	import DiffView from './DiffView.svelte';
+	import Transcript from './Transcript.svelte';
 	import VerdictTag from './VerdictTag.svelte';
 
-	let { tests, fileBase }: { tests: TestRow[]; fileBase: string } = $props();
+	let {
+		tests,
+		fileBase,
+		interactive = false
+	}: { tests: TestRow[]; fileBase: string; interactive?: boolean } = $props();
 	let open = $state<number | null>(null);
 
 	const SIGNALS: Record<number, string> = {
@@ -92,21 +98,34 @@
 				{#if open === t.ord}
 					<tr>
 						<td colspan="8" class="detail">
-							{#if t.message}<p><strong>Checker:</strong> {t.message}</p>{/if}
+							{#if t.message}<p>
+									<strong>{interactive ? 'Interactor' : 'Checker'}:</strong>
+									{t.message}
+								</p>{/if}
 							{#if t.stderr}<p><strong>stderr</strong></p>
 								<pre class="block">{t.stderr}</pre>{/if}
 							<p>
 								<a href="{fileBase}/{t.ord}/input?download">Input</a> ·
 								<a href="{fileBase}/{t.ord}/answer?download">Expected</a>
-								{#if t.hasOutput}· <a href="{fileBase}/{t.ord}/output?download">Output</a>{/if}
+								{#if t.hasOutput}· <a href="{fileBase}/{t.ord}/output?download">
+										{interactive ? 'Transcript' : 'Output'}
+									</a>{/if}
 								{#if t.outputTruncated}<span class="dim">
 										(output was cut at {Math.round((t.outputBytes ?? 0) / 1024)} KB)
 									</span>{/if}
 							</p>
-							<DiffView
-								answerUrl="{fileBase}/{t.ord}/answer"
-								outputUrl={t.hasOutput ? `${fileBase}/${t.ord}/output` : null}
-							/>
+							{#if interactive}
+								{#if t.hasOutput}
+									<Transcript url="{fileBase}/{t.ord}/output?download" who="Program" />
+								{:else}
+									<p class="dim">No transcript for this test.</p>
+								{/if}
+							{:else}
+								<DiffView
+									answerUrl="{fileBase}/{t.ord}/answer"
+									outputUrl={t.hasOutput ? `${fileBase}/${t.ord}/output` : null}
+								/>
+							{/if}
 						</td>
 					</tr>
 				{/if}

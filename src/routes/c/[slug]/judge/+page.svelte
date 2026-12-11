@@ -21,7 +21,7 @@
 		{data.room.active.length} of {data.room.pools.judge} judges are running.
 	</p>
 {:else}
-	<p class="dim">Judging status isn't available on this server.</p>
+	<p class="dim">Can't reach the judging queue right now.</p>
 {/if}
 
 <h2>Held for a judge</h2>

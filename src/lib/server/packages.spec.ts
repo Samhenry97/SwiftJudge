@@ -70,6 +70,48 @@ describe('parsePackage', () => {
 		expect(p.warnings.some((w) => w.includes('Skipped 3 files in submissions/'))).toBe(true);
 	});
 
+	it('reads interactive samples with their interaction', async () => {
+		const zip = zipSync({
+			'problem.yaml': strToU8('name: Guess\nvalidation: custom interactive\n'),
+			'data/sample/1.in': strToU8('7\n'),
+			'data/sample/1.ans': strToU8('7\n'),
+			'data/sample/1.interaction': strToU8('>5\n<higher\n>7\n<correct\n'),
+			'output_validators/i/interactor.py': strToU8('import sys')
+		});
+		const p = parsePackage(zip, lang);
+		expect(p.kind).toBe('interactive');
+		expect(p.program?.role).toBe('interactor');
+		expect(strFromU8(p.tests[0].interaction!)).toContain('<correct');
+
+		const blobs: Record<string, Uint8Array> = { a: strToU8('7\n'), x: strToU8('>5\n') };
+		const out = await buildPackage(
+			{
+				title: 'Guess',
+				statementMd: '',
+				kind: 'interactive',
+				settings: {
+					timeLimitMs: 1000,
+					memoryLimitMb: 256,
+					outputLimitKb: 8192,
+					comparison: { lenientWhitespace: true, floatAbs: null, floatRel: null }
+				},
+				programs: {},
+				tests: [
+					{
+						name: 'sample/1',
+						isSample: true,
+						inputHash: 'a',
+						answerHash: 'a',
+						interactionHash: 'x'
+					}
+				],
+				files: []
+			},
+			async (h) => blobs[h]
+		);
+		expect(strFromU8(unzipSync(out)['data/sample/1.interaction'])).toBe('>5\n');
+	});
+
 	it('rejects junk', () => {
 		expect(() => parsePackage(strToU8('not a zip'), lang)).toThrow(/zip/);
 	});

@@ -36,8 +36,8 @@
 	],
 	// Judging (PLAN.md section 3). The classes live in src/lib/server/durable/ and
 	// scripts/worker-exports.js adds them to the adapter's _worker.js after `vite build`.
-	// `vite dev` can't run Durable Objects, so judging only works in deployed builds or with
-	// wrangler.local.jsonc.
+	// `pnpm dev` runs them in a second Worker and the judge image in local Docker
+	// (scripts/dev-config.js).
 	"durable_objects": {
 		"bindings": [
 			{ "name": "CONTEST_ROOM", "class_name": "ContestRoom" },

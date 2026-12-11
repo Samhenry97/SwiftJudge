@@ -13,6 +13,7 @@ import { MAX_PACKAGE_BYTES, parsePackage } from '#lib/server/packages.ts';
 import { extensionMap, listLanguages } from '#lib/server/languages.ts';
 import { activityRow } from '#lib/server/activity.ts';
 import { field } from '#lib/server/forms.ts';
+import { syncSearch } from '#lib/server/archive.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async (event) => {
@@ -75,6 +76,7 @@ export const actions: Actions = {
 				details: { from, to }
 			})
 		]);
+		await syncSearch(db, problem.id);
 		return { saved: 'Saved.' };
 	},
 
@@ -88,6 +90,7 @@ export const actions: Actions = {
 			.update(problems)
 			.set({ archiveVersion: problem.currentVersion, archivedAt: Date.now() })
 			.where(eq(problems.id, problem.id));
+		await syncSearch(db, problem.id);
 		return { saved: `The archive now shows version ${problem.currentVersion}.` };
 	},
 

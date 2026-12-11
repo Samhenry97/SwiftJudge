@@ -4,6 +4,7 @@
 //   docker build --build-arg PLATFORM=linux/arm64 -t swiftjudge-judge:dev judge
 //   docker run -d --rm --name sj-judge --privileged --cgroupns=private -p 18080:8080 swiftjudge-judge:dev
 //   node judge/test/smoke.mjs
+//   SMOKE=new node judge/test/smoke.mjs   (only interactive, runs and test box queries)
 //   docker stop sj-judge
 //
 // The language commands below match migrations/0004_judging.sql.
@@ -142,6 +143,131 @@ async function judge(lang, source, tests, extra = {}) {
 	return { ...body, wall: Date.now() - started };
 }
 
+async function post(path, req) {
+	const started = Date.now();
+	const r = await fetch(`${BASE}${path}`, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify(req)
+	});
+	const text = await r.text();
+	if (!r.ok) throw new Error(`${path}: ${r.status} ${text}`);
+	return { ...JSON.parse(text), wall: Date.now() - started };
+}
+
+const sub = (lang, source) => {
+	const l = LANGS[lang];
+	return { sourceName: l.sourceName, source, compileCmd: l.compileCmd, runCmd: l.runCmd, maxProcesses: l.maxProcesses };
+};
+const LIMITS = { timeMs: 1000, timeMode: 'per_test', memoryMb: 256, baseMemoryMb: 256, outputKb: 1024 };
+
+// Guess the number: the input file holds the secret, the interactor answers each guess.
+const INTERACTOR = `import sys
+secret = int(open(sys.argv[1]).read())
+for guesses in range(1, 31):
+    line = sys.stdin.readline()
+    if not line:
+        open(sys.argv[3] + "judgemessage.txt", "w").write("no guess")
+        sys.exit(43)
+    g = int(line)
+    if g == secret:
+        print("correct", flush=True)
+        sys.exit(42)
+    print("higher" if g < secret else "lower", flush=True)
+open(sys.argv[3] + "judgemessage.txt", "w").write("too many guesses")
+sys.exit(43)
+`;
+const GUESS = {
+	cpp: '#include <iostream>\n#include <string>\nint main(){int lo=1,hi=1000;for(;;){int m=(lo+hi)/2;std::cout<<m<<std::endl;std::string r;std::cin>>r;if(r=="correct")return 0;if(r=="higher")lo=m+1;else hi=m-1;}}',
+	python3: 'lo, hi = 1, 1000\nwhile True:\n    m = (lo + hi) // 2\n    print(m, flush=True)\n    r = input()\n    if r == "correct": break\n    if r == "higher": lo = m + 1\n    else: hi = m - 1',
+	noflush: '#include <stdio.h>\nint main(){char r[16];printf("500\\n");scanf("%15s",r);return 0;}',
+	wrong: '#include <stdio.h>\nint main(){for(;;){printf("1\\n");fflush(stdout);char r[16];if(scanf("%15s",r)!=1)return 0;}}',
+	crash: '#include <stdlib.h>\nint main(){abort();}'
+};
+
+async function newCases(check, fail) {
+	const interactor = {
+		sourceName: 'interactor.py',
+		sourceHash: await upload(INTERACTOR),
+		compileCmd: null,
+		runCmd: ['python3', 'interactor.py'],
+		maxProcesses: 8
+	};
+	const secret = [
+		{ ord: 1, inputHash: await upload('777\n'), answerHash: await upload('777\n') },
+		{ ord: 2, inputHash: await upload('3\n'), answerHash: await upload('3\n') }
+	];
+	const interactive = (lang, source) =>
+		post('/judge', {
+			kind: 'interactive',
+			submission: sub(lang, GUESS[source] ?? source),
+			limits: LIMITS,
+			comparison: { lenientWhitespace: true, floatAbs: null, floatRel: null },
+			interactor,
+			tests: secret,
+			keepOutputBytes: 4096
+		});
+	check('interactive cpp', await interactive('cpp', 'cpp'), 'AC');
+	check('interactive python', await interactive('python3', 'python3'), 'AC');
+	const noflush = await interactive('c', 'noflush');
+	check('interactive without flush', noflush, 'TLE');
+	if (!noflush.tests?.[0]?.message?.includes('flush')) fail('no flush hint: ' + noflush.tests?.[0]?.message);
+	const wrong = await interactive('c', 'wrong');
+	check('interactive too many guesses', wrong, 'WA');
+	if (wrong.tests?.[0]?.message !== 'too many guesses') fail('interactor feedback: ' + wrong.tests?.[0]?.message);
+	if (!wrong.tests?.[0]?.transcript?.length) fail('no transcript on a failing interactive test');
+	check('interactive crash', await interactive('c', 'crash'), 'RE');
+
+	// Sample runs and custom input: one compile, several inputs.
+	const run = await post('/run', {
+		kind: 'standard',
+		submission: sub('python3', 'import sys\nprint(sum(map(int, sys.stdin.read().split())))\nprint("debug", file=sys.stderr)'),
+		limits: LIMITS,
+		comparison: { lenientWhitespace: true, floatAbs: null, floatRel: null },
+		inputs: [{ input: '5 6 7' }, { inputHash: await upload('1 2\n'), answerHash: await upload('3\n') }],
+		keepOutputBytes: 4096
+	});
+	const [custom, sample] = run.results ?? [];
+	const runOk = custom?.stdout === '18\n' && custom?.stderr.includes('debug') && sample?.verdict === 'AC';
+	if (!runOk) fail('run: ' + JSON.stringify(run).slice(0, 1000));
+	console.log(`${runOk ? 'ok  ' : 'FAIL'} run custom input and a sample in ${run.wall}ms`);
+
+	const irun = await post('/run', {
+		kind: 'interactive',
+		submission: sub('python3', GUESS.python3),
+		limits: LIMITS,
+		comparison: { lenientWhitespace: true, floatAbs: null, floatRel: null },
+		interactor,
+		inputs: [{ input: '42\n' }],
+		keepOutputBytes: 4096
+	});
+	const ir = irun.results?.[0];
+	const irOk = ir && ir.verdict === '' && ir.transcript?.at(-1)?.text === 'correct\n';
+	if (!irOk) fail('interactive run: ' + JSON.stringify(irun).slice(0, 1000));
+	console.log(`${irOk ? 'ok  ' : 'FAIL'} interactive custom input shows the exchange in ${irun.wall}ms`);
+
+	// A test box query: the hidden program reverses each line.
+	const hidden = {
+		sourceName: 'main.c',
+		sourceHash: await upload('#include <stdio.h>\n#include <string.h>\nint main(){char s[256];while(fgets(s,256,stdin)){int n=strcspn(s,"\\n");for(int i=n-1;i>=0;i--)putchar(s[i]);putchar(10);}}'),
+		compileCmd: LANGS.c.compileCmd,
+		runCmd: LANGS.c.runCmd,
+		maxProcesses: 1
+	};
+	const q = await post('/run', {
+		kind: 'testbox',
+		submission: { sourceName: 'x', runCmd: ['x'], compileCmd: null, maxProcesses: 1 },
+		program: hidden,
+		limits: LIMITS,
+		comparison: { lenientWhitespace: true, floatAbs: null, floatRel: null },
+		inputs: [{ input: 'hello\nabc\n' }],
+		keepOutputBytes: 4096
+	});
+	const qOk = q.results?.[0]?.stdout === 'olleh\ncba\n';
+	if (!qOk) fail('test box: ' + JSON.stringify(q).slice(0, 1000));
+	console.log(`${qOk ? 'ok  ' : 'FAIL'} test box query in ${q.wall}ms`);
+}
+
 async function main() {
 	for (let i = 0; i < 60; i++) {
 		try {
@@ -162,6 +288,16 @@ async function main() {
 		console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${res.verdict} (want ${want}) in ${res.wall}ms. ${detail ?? ''}`);
 		if (!ok) console.log(JSON.stringify(res, null, 1).slice(0, 3000));
 	};
+	const fail = (msg) => {
+		failed++;
+		console.log('FAIL', msg);
+	};
+
+	await newCases(check, fail);
+	if (process.env.SMOKE === 'new') {
+		console.log(failed ? `${failed} failed` : 'all passed');
+		process.exit(failed ? 1 : 0);
+	}
 
 	for (const lang of Object.keys(LANGS)) {
 		check(`${lang} sum`, await judge(lang, SUM[lang], tests), 'AC');

@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import adapter from '@sveltejs/adapter-cloudflare';
 import { sveltekit } from '@sveltejs/kit/vite';
+import { viteConfig } from './scripts/dev-config.js';
 
 export default defineConfig({
 	plugins: [
@@ -10,7 +11,8 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			adapter: adapter()
+			// In dev, the Durable Object bindings point at the Worker scripts/dev.mjs runs.
+			adapter: adapter({ platformProxy: { configPath: viteConfig() } })
 		})
 	],
 	// personal-site's dev server uses 5173. OAuth callbacks in dev point at this port.

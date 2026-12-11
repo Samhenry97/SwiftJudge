@@ -54,12 +54,23 @@ type JudgeRequest struct {
 	Limits     Limits     `json:"limits"`
 	Comparison Comparison `json:"comparison"`
 	// Kattis output validator. Replaces the built-in comparison.
-	Checker *Program  `json:"checker,omitempty"`
-	Tests   []TestRef `json:"tests"`
+	Checker *Program `json:"checker,omitempty"`
+	// Kattis interactor, for interactive problems: `interactor input answer feedback_dir`, with
+	// its stdin and stdout joined to the submission's stdout and stdin.
+	Interactor *Program  `json:"interactor,omitempty"`
+	Tests      []TestRef `json:"tests"`
 	// How many bytes of output and stderr to send back for failing tests.
 	KeepOutputBytes int `json:"keepOutputBytes"`
-	// Kind is "standard". Interactive and test box judging arrive in step 7 (PLAN.md section 7).
+	// "standard", "interactive" or "testbox". Test box problems judge like standard ones: the
+	// hidden program only answers queries (PLAN.md section 7.2).
 	Kind string `json:"kind"`
+}
+
+// Chunk is one piece of an interactive exchange, in the order it happened.
+type Chunk struct {
+	// "s" for the submission's output, "i" for the interactor's.
+	From string `json:"from"`
+	Text string `json:"text"`
 }
 
 type CompileResult struct {
@@ -87,6 +98,9 @@ type TestResult struct {
 	OutputBytes     int64  `json:"outputBytes"`
 	Stderr          string `json:"stderr,omitempty"`
 	OutputTruncated bool   `json:"outputTruncated,omitempty"`
+	// Interactive problems, failing tests only: the exchange, cut to KeepOutputBytes.
+	Transcript          []Chunk `json:"transcript,omitempty"`
+	TranscriptTruncated bool    `json:"transcriptTruncated,omitempty"`
 }
 
 type JudgeResponse struct {
@@ -102,5 +116,57 @@ type JudgeResponse struct {
 	// What went wrong on our side, for a Judging Error.
 	JudgeMessage string `json:"judgeMessage,omitempty"`
 	// Missing files the agent needs. The caller uploads them and sends the job again.
+	Missing []string `json:"missing,omitempty"`
+}
+
+// RunRequest is a run nobody records: sample runs, custom input and test box queries (PLAN.md
+// sections 7.2 and 8). One compile, then each input in turn.
+type RunRequest struct {
+	// "standard" or "interactive" run the submission. "testbox" runs the problem's hidden program
+	// on the input, and Submission is unused.
+	Kind       string     `json:"kind"`
+	Submission Program    `json:"submission"`
+	Limits     Limits     `json:"limits"`
+	Comparison Comparison `json:"comparison"`
+	Checker    *Program   `json:"checker,omitempty"`
+	Interactor *Program   `json:"interactor,omitempty"`
+	// The test box's hidden program.
+	Program *Program   `json:"program,omitempty"`
+	Inputs  []RunInput `json:"inputs"`
+	// How much stdout, stderr and transcript to send back for each input.
+	KeepOutputBytes int `json:"keepOutputBytes"`
+}
+
+type RunInput struct {
+	// Inline input, for custom input and test box queries.
+	Input string `json:"input,omitempty"`
+	// A cached file, for samples. Used when Input is empty.
+	InputHash string `json:"inputHash,omitempty"`
+	// When set, the output is checked against it and the result gets a verdict.
+	AnswerHash string `json:"answerHash,omitempty"`
+}
+
+type RunResult struct {
+	// Empty when the run was clean and there was no answer to check against.
+	Verdict             string  `json:"verdict"`
+	Message             string  `json:"message,omitempty"`
+	TimeMs              int     `json:"timeMs"`
+	WallMs              int     `json:"wallMs"`
+	MemoryKb            int     `json:"memoryKb"`
+	ExitCode            int     `json:"exitCode"`
+	Signal              int     `json:"signal"`
+	Stdout              string  `json:"stdout"`
+	StdoutBytes         int64   `json:"stdoutBytes"`
+	StdoutTruncated     bool    `json:"stdoutTruncated,omitempty"`
+	Stderr              string  `json:"stderr"`
+	Transcript          []Chunk `json:"transcript,omitempty"`
+	TranscriptTruncated bool    `json:"transcriptTruncated,omitempty"`
+}
+
+type RunResponse struct {
+	Compile CompileResult `json:"compile"`
+	Results []RunResult   `json:"results"`
+	// What went wrong on our side. Results is empty then.
+	Error   string   `json:"error,omitempty"`
 	Missing []string `json:"missing,omitempty"`
 }

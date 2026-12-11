@@ -16,8 +16,7 @@ import {
 	rejudges,
 	submissions,
 	testResults,
-	verdictChanges,
-	type ProgramRef
+	verdictChanges
 } from '../db/schema.ts';
 import { ulid } from '../ids.ts';
 import {
@@ -26,8 +25,15 @@ import {
 	SYSTEM_DEFAULTS,
 	type Settings
 } from '../../settings.ts';
-import { KEEP_OUTPUT_BYTES, type JudgeRequest, type JudgeResponse } from './protocol.ts';
+import { agentProgram, judgingPrograms, programLanguages } from './programs.ts';
+import {
+	KEEP_OUTPUT_BYTES,
+	type Chunk,
+	type JudgeRequest,
+	type JudgeResponse
+} from './protocol.ts';
 import { jobKey, PRIORITY, type Job, type Lease } from './queue.ts';
+import type { RunJob } from './runs.ts';
 import { decidePublish, MAX_ATTEMPTS, PRACTICE_ROOM, publishAfterRejudge } from './rules.ts';
 import type { TestRunSpec } from './testruns.ts';
 
@@ -38,6 +44,8 @@ export type Handout = {
 	rejudgeId: string | null;
 	/** For a staff test run, everything needed to judge it, since it has no row in D1. */
 	test?: TestRunSpec;
+	/** An unrecorded run (runs.ts), which has no row in D1. */
+	run?: RunJob;
 };
 
 type Submission = typeof submissions.$inferSelect;
@@ -135,9 +143,12 @@ async function requestFor(
 	}
 ): Promise<{ request: JudgeRequest; files: string[] } | { error: string }> {
 	const { versionRow, settings, source } = j;
-	const programs: { checker?: ProgramRef } = versionRow.programs;
+	const programs = judgingPrograms(versionRow.kind, versionRow.programs);
+	if (versionRow.kind === 'interactive' && !programs.interactor) {
+		return { error: 'This interactive problem has no interactor.' };
+	}
 
-	const langIds = [j.languageId, programs.checker?.languageId].filter((x): x is string => !!x);
+	const langIds = [j.languageId, ...programLanguages(programs)];
 	const [langs, tests] = await Promise.all([
 		db.select().from(languages).where(inArray(languages.id, langIds)),
 		db
@@ -172,21 +183,14 @@ async function requestFor(
 		keepOutputBytes: KEEP_OUTPUT_BYTES
 	};
 	const files = tests.flatMap((t) => [t.inputHash, t.answerHash]);
-	if (programs.checker) {
-		const c = programs.checker;
-		const cl = langs.find((l) => l.id === c.languageId);
-		if (!cl) return { error: `The checker's language ${c.languageId} is missing.` };
-		request.checker = {
-			sourceName: c.fileName,
-			sourceHash: c.hash,
-			extraFiles: c.extraFiles ?? [],
-			compileCmd: cl.compileCmd,
-			runCmd: cl.runCmd,
-			maxProcesses: Math.max(cl.maxProcesses, 1)
-		};
-		files.push(c.hash, ...(c.extraFiles ?? []).map((f) => f.hash));
+	for (const role of ['checker', 'interactor'] as const) {
+		const ref = programs[role as keyof typeof programs];
+		if (!ref) continue;
+		const p = agentProgram(ref, langs, role);
+		if ('error' in p) return p;
+		request[role] = p.program;
+		files.push(...p.files);
 	}
-	// Interactors and test box programs (step 7) go here, the same way as the checker.
 	return { request, files: [...new Set(files)] };
 }
 
@@ -211,6 +215,9 @@ export type Stored = {
 	tests: Omit<typeof testResults.$inferInsert, 'submissionId'>[];
 };
 
+/** What R2 holds under a failing interactive test's output key. */
+export type StoredTranscript = { transcript: Chunk[]; truncated: boolean };
+
 /** Saves failing tests' output to R2 and shapes the result for D1. */
 export async function storeResult(
 	files: Pick<R2Bucket, 'put'>,
@@ -220,7 +227,17 @@ export async function storeResult(
 	const tests = await Promise.all(
 		r.tests.map(async (t) => {
 			let outputKey: string | null = null;
-			if (t.verdict !== 'AC' && t.output !== undefined && t.output !== '') {
+			if (t.verdict !== 'AC' && t.transcript?.length) {
+				// Interactive problems keep the exchange instead of the output (PLAN.md section 7.1).
+				outputKey = `${prefix}/${t.ord}`;
+				const body: StoredTranscript = {
+					transcript: t.transcript,
+					truncated: !!t.transcriptTruncated
+				};
+				await files.put(outputKey, JSON.stringify(body), {
+					httpMetadata: { contentType: 'application/json' }
+				});
+			} else if (t.verdict !== 'AC' && t.output !== undefined && t.output !== '') {
 				outputKey = `${prefix}/${t.ord}`;
 				await files.put(outputKey, t.output, {
 					httpMetadata: { contentType: 'text/plain; charset=utf-8' }

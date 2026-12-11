@@ -7,6 +7,7 @@
 //	POST /files/missing   {"hashes": [...]} -> {"missing": [...]}
 //	PUT  /files/<hash>    store a file, checked against its hash
 //	POST /judge           JudgeRequest -> JudgeResponse
+//	POST /run             RunRequest -> RunResponse (sample runs, custom input, test box queries)
 package main
 
 import (
@@ -112,36 +113,113 @@ func newServer(j *Judge) http.Handler {
 		defer busy.Store(false)
 		writeJSON(w, 200, j.Run(req))
 	})
+
+	mux.HandleFunc("POST /run", func(w http.ResponseWriter, r *http.Request) {
+		var req RunRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20))
+		if err := dec.Decode(&req); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := validateRun(req); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		if !mu.TryLock() {
+			writeJSON(w, 409, map[string]string{"error": "already judging"})
+			return
+		}
+		defer mu.Unlock()
+		busy.Store(true)
+		defer busy.Store(false)
+		writeJSON(w, 200, j.RunOnce(req))
+	})
 	return mux
 }
 
-func validate(req JudgeRequest) error {
-	s := req.Submission
+func validSubmission(s Program) error {
 	if s.SourceName == "" || strings.ContainsAny(s.SourceName, "/\\") || strings.HasPrefix(s.SourceName, ".") {
 		return errors.New("bad source name")
 	}
 	if len(s.RunCmd) == 0 {
 		return errors.New("no run command")
 	}
-	l := req.Limits
+	return nil
+}
+
+// validProgram checks a problem's own program: a checker, interactor or test box program.
+func validProgram(p *Program, what string) error {
+	if p == nil {
+		return nil
+	}
+	if p.SourceName == "" || strings.ContainsAny(p.SourceName, "/\\") || len(p.RunCmd) == 0 {
+		return errors.New("bad " + what)
+	}
+	if !hashPattern.MatchString(p.SourceHash) {
+		return errors.New("bad " + what + " hash")
+	}
+	for _, f := range p.ExtraFiles {
+		if !hashPattern.MatchString(f.Hash) {
+			return errors.New("bad " + what + " file hash")
+		}
+	}
+	return nil
+}
+
+func validLimits(l Limits, keep int) error {
 	if l.TimeMs <= 0 || l.TimeMs > 120_000 || l.MemoryMb <= 0 || l.MemoryMb > 4096 || l.OutputKb <= 0 || l.OutputKb > 1<<17 {
 		return errors.New("limits out of range")
 	}
-	if req.KeepOutputBytes < 0 || req.KeepOutputBytes > 1<<20 {
+	if keep < 0 || keep > 1<<20 {
 		return errors.New("keepOutputBytes out of range")
 	}
-	if req.Checker != nil {
-		c := req.Checker
-		if c.SourceName == "" || strings.ContainsAny(c.SourceName, "/\\") || len(c.RunCmd) == 0 {
-			return errors.New("bad checker")
-		}
-		if !hashPattern.MatchString(c.SourceHash) {
-			return errors.New("bad checker hash")
-		}
+	return nil
+}
+
+func validate(req JudgeRequest) error {
+	if err := validSubmission(req.Submission); err != nil {
+		return err
+	}
+	if err := validLimits(req.Limits, req.KeepOutputBytes); err != nil {
+		return err
+	}
+	if err := validProgram(req.Checker, "checker"); err != nil {
+		return err
+	}
+	if err := validProgram(req.Interactor, "interactor"); err != nil {
+		return err
 	}
 	for _, t := range req.Tests {
 		if !hashPattern.MatchString(t.InputHash) || !hashPattern.MatchString(t.AnswerHash) {
 			return errors.New("bad test hash")
+		}
+	}
+	return nil
+}
+
+func validateRun(req RunRequest) error {
+	if req.Kind != "testbox" {
+		if err := validSubmission(req.Submission); err != nil {
+			return err
+		}
+	}
+	if err := validLimits(req.Limits, req.KeepOutputBytes); err != nil {
+		return err
+	}
+	for what, p := range map[string]*Program{"checker": req.Checker, "interactor": req.Interactor, "test box program": req.Program} {
+		if err := validProgram(p, what); err != nil {
+			return err
+		}
+	}
+	if len(req.Inputs) == 0 || len(req.Inputs) > MaxRunInputs {
+		return errors.New("between 1 and 20 inputs")
+	}
+	for _, in := range req.Inputs {
+		if in.Input == "" && in.InputHash != "" && !hashPattern.MatchString(in.InputHash) {
+			return errors.New("bad input hash")
+		}
+		if in.AnswerHash != "" && !hashPattern.MatchString(in.AnswerHash) {
+			return errors.New("bad answer hash")
 		}
 	}
 	return nil

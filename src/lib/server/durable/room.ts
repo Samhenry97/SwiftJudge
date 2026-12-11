@@ -9,7 +9,7 @@
  * The practice room also runs staff test runs (testruns.ts). Those live only in this object's
  * storage and R2, never in D1, and are deleted after an hour.
  *
- * Live updates to browsers (the board, verdicts) join this room in steps 5 and 6.
+ * Live updates to browsers (the board, verdicts) join this room in steps 7 and 8.
  */
 import { DurableObject } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
@@ -18,7 +18,16 @@ import { contests } from '../db/schema.ts';
 import { randomToken, ulid } from '../ids.ts';
 import { resolveSettings, SYSTEM_DEFAULTS } from '../../settings.ts';
 import type { JudgeResponse } from '../judging/protocol.ts';
-import { JobQueue, testJobKey as testRunJobKey, type Job } from '../judging/queue.ts';
+import {
+	isRunJob,
+	JobQueue,
+	PRIORITY,
+	runJobKey,
+	testJobKey as testRunJobKey,
+	type Job
+} from '../judging/queue.ts';
+import type { RunResponse } from '../judging/protocol.ts';
+import { runError, type RunJob, type RunOutcome } from '../judging/runs.ts';
 import {
 	finishRejudgeItem,
 	finishSubmission,
@@ -47,6 +56,7 @@ import {
 	PRACTICE_ROOM,
 	parseSlotName,
 	poolsFor,
+	rateLimitWait,
 	shouldWarm,
 	slotName,
 	type Lane,
@@ -55,6 +65,10 @@ import {
 import { slotStub } from '../judging/stubs.ts';
 
 const MINUTE = 60_000;
+/** How long a page waits for a run before giving up. */
+const RUN_WAIT_MS = 2 * MINUTE;
+
+type PendingRun = { job: RunJob; done: (r: RunOutcome) => void };
 
 type ContestTimes = { startsAt: number | null; durationMs: number | null; state: string };
 
@@ -66,6 +80,10 @@ export class ContestRoom extends DurableObject<Env> {
 	private contest: ContestTimes | null = null;
 	/** Slots that are pulling work now. A slot leaves when it asks and gets nothing. */
 	private active = new Set<string>();
+	/** Runs waiting or running, by job key. Lost if the room restarts, and the page says so. */
+	private runs = new Map<string, PendingRun>();
+	/** Recent run times per team or account and kind, for rate limits (PLAN.md section 13). */
+	private recent = new Map<string, number[]>();
 
 	private get db() {
 		return getDb(this.env.DB);
@@ -200,6 +218,68 @@ export class ContestRoom extends DurableObject<Env> {
 		return run && run.problemId === problemId && !isExpired(run, Date.now()) ? run : null;
 	}
 
+	/**
+	 * Runs a sample run, custom input or test box query and waits for the result. `who` is the
+	 * team or account, from the session. The rate limit is counted here, per `who` and kind.
+	 */
+	async run(
+		room: string,
+		job: RunJob,
+		who: string,
+		limit: { kind: string; count: number; seconds: number }
+	): Promise<RunOutcome> {
+		await this.ready(room);
+		if (this.pools.box === 0) return runError("Runs aren't available here right now.");
+		const now = Date.now();
+		const rateKey = `${limit.kind}:${who}`;
+		const times = (this.recent.get(rateKey) ?? []).filter((t) => t > now - limit.seconds * 1000);
+		const wait = rateLimitWait(times, limit, now);
+		if (wait) {
+			this.recent.set(rateKey, times);
+			return runError(`You can run again in ${wait} second${wait === 1 ? '' : 's'}.`, wait);
+		}
+		times.push(now);
+		this.recent.set(rateKey, times);
+
+		const key = runJobKey(randomToken());
+		const outcome = new Promise<RunOutcome>((resolve) => {
+			this.runs.set(key, { job, done: resolve });
+		});
+		this.queue.add({
+			key,
+			lane: 'box',
+			priority: PRIORITY.submission,
+			at: now,
+			submissionId: '',
+			rejudgeId: null,
+			attempts: 0
+		});
+		await this.wake();
+		await this.schedule();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<RunOutcome>((resolve) => {
+			timer = setTimeout(
+				() => resolve(runError('The judges are busy. Try again in a minute.')),
+				RUN_WAIT_MS
+			);
+		});
+		const result = await Promise.race([outcome, timeout]);
+		clearTimeout(timer);
+		this.runs.delete(key);
+		this.queue.remove(key);
+		return result;
+	}
+
+	/** A slot finished a run. False if the lease moved on. */
+	async finishRun(room: string, h: Handout, response: RunResponse): Promise<boolean> {
+		await this.ready(room);
+		if (!this.queue.holds(h.key, h.token)) return false;
+		this.runs.get(h.key)?.done({ ok: true, response });
+		this.runs.delete(h.key);
+		this.queue.remove(h.key);
+		return true;
+	}
+
 	/** For the judge pages. */
 	async status(room: string) {
 		await this.ready(room);
@@ -232,6 +312,22 @@ export class ContestRoom extends DurableObject<Env> {
 			}
 			this.active.add(slot);
 			let h = handout(job, token);
+			if (isRunJob(job.key)) {
+				const pending = this.runs.get(job.key);
+				if (!pending) {
+					// The page stopped waiting.
+					this.queue.remove(job.key);
+					continue;
+				}
+				if (job.attempts > MAX_ATTEMPTS) {
+					pending.done(runError('The judge kept stopping during this run.'));
+					this.runs.delete(job.key);
+					this.queue.remove(job.key);
+					continue;
+				}
+				await this.schedule();
+				return { ...h, run: pending.job };
+			}
 			if (job.testRunId) {
 				const run = await this.getTestRun(job.testRunId);
 				if (!run || run.state === 'done') {
@@ -314,8 +410,10 @@ export class ContestRoom extends DurableObject<Env> {
 		return true;
 	}
 
-	/** Puts a job back in D1's queue, or marks a test run waiting again. */
+	/** Puts a job back in D1's queue, or marks a test run waiting again. Runs need nothing. */
 	private async markQueued(job: Job) {
+		// Unrecorded runs live only in memory.
+		if (isRunJob(job.key)) return;
 		if (!job.testRunId) return markQueued(this.db, job);
 		const run = await this.getTestRun(job.testRunId);
 		if (run && run.state !== 'done') await this.putTestRun({ ...run, state: 'queued' });

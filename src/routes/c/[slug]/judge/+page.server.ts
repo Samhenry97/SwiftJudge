@@ -8,7 +8,7 @@ export const load: PageServerLoad = async (event) => {
 	const { contest } = await loadContest(event, event.params.slug, ['judge', 'contest_admin']);
 	const [held, room] = await Promise.all([
 		heldQueue(event.locals.db, contest.id),
-		// `vite dev` has no Durable Objects, so the room's status is only there when deployed.
+		// Missing when the room can't be reached, like `vite dev` run without scripts/dev.mjs.
 		roomStub(env, contest.id)
 			.status(contest.id)
 			.catch(() => null)

@@ -61,9 +61,10 @@ export type StoredPackage = {
 /** Uploads a parsed package's files to R2 and returns rows ready to insert. */
 export async function storePackage(p: ParsedPackage): Promise<StoredPackage> {
 	const tests = await pool(p.tests, 8, async (t) => {
-		const [i, a] = await Promise.all([
+		const [i, a, x] = await Promise.all([
 			putBlob(t.input, 'text/plain'),
-			putBlob(t.answer, 'text/plain')
+			putBlob(t.answer, 'text/plain'),
+			t.interaction ? putBlob(t.interaction, 'text/plain') : null
 		]);
 		return {
 			name: t.name,
@@ -71,7 +72,8 @@ export async function storePackage(p: ParsedPackage): Promise<StoredPackage> {
 			inputHash: i.hash,
 			answerHash: a.hash,
 			inputSize: i.size,
-			answerSize: a.size
+			answerSize: a.size,
+			interactionHash: x?.hash ?? null
 		};
 	});
 	const files = await pool(p.files, 8, async (f) => {

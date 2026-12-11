@@ -3,6 +3,7 @@ node_modules
 # Output
 .output
 .wrangler
+.wrangler.*.json
 .cloudflare
 /.svelte-kit
 /build

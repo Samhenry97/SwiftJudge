@@ -107,7 +107,7 @@
 
 {#if data.tests.length}
 	<h2>Tests</h2>
-	<TestResults tests={data.tests} fileBase={base} />
+	<TestResults tests={data.tests} fileBase={base} interactive={data.kind === 'interactive'} />
 {/if}
 
 {#if data.history.length}

@@ -15,8 +15,9 @@
 		checker:
 			'Replaces the normal output comparison. Uses the Kattis output validator interface: it runs as "checker input answer feedback_dir" with the team\'s output on stdin, and exits 42 to accept or 43 to reject.',
 		interactor:
-			"For interactive problems. It talks to the team's program through stdin and stdout.",
-		testbox: 'For test box problems. Teams send it input and see its output.'
+			'For interactive problems. Uses the Kattis interface: it runs as "interactor input answer feedback_dir", reads the team\'s output on stdin and writes their input on stdout, then exits 42 to accept or 43 to reject. Anything it writes to feedback_dir/judgemessage.txt shows to judges.',
+		testbox:
+			"For test box problems. Teams send it input and see its output, under the problem's limits. They solve the problem with a normal submission, judged on the tests."
 	};
 	const size = (b: number) =>
 		b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`;

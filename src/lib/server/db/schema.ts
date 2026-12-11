@@ -46,6 +46,8 @@ export const accounts = sqliteTable(
 		 * both alone. Null until the first picture, when the first provider you sign in with sets it.
 		 */
 		avatarProvider: text({ enum: ['google', 'github', 'upload', 'none'] }),
+		/** Show problem tags in the practice archive. Off so nobody gets a solution spoiled. */
+		showTags: integer({ mode: 'boolean' }).notNull().default(false),
 		createdAt: now()
 	},
 	(t) => [
@@ -349,7 +351,12 @@ export const problemTests = sqliteTable(
 		inputHash: text().notNull(),
 		answerHash: text().notNull(),
 		inputSize: integer().notNull(),
-		answerSize: integer().notNull()
+		answerSize: integer().notNull(),
+		/**
+		 * Interactive samples only: the exchange to show on the problem page, as a Kattis
+		 * `.interaction` file (`<` lines from the interactor, `>` lines from the submission).
+		 */
+		interactionHash: text()
 	},
 	(t) => [primaryKey({ columns: [t.problemId, t.version, t.ord] })]
 );
@@ -640,5 +647,38 @@ export const rejudgeItems = sqliteTable(
 		primaryKey({ columns: [t.rejudgeId, t.submissionId] }),
 		index('rejudge_items_state').on(t.rejudgeId, t.state),
 		index('rejudge_items_submission').on(t.submissionId)
+	]
+);
+
+/**
+ * Test box queries (PLAN.md section 7.2): what a team or practice account sent the hidden program
+ * and what came back, so judges can see how a team worked it out. Separate from the audit log.
+ * Input and output live in R2 under `testbox/<id>/`.
+ */
+export const testboxQueries = sqliteTable(
+	'testbox_queries',
+	{
+		id: text().primaryKey(),
+		/** Both null for practice. */
+		contestId: text().references(() => contests.id),
+		teamId: text().references(() => teams.id),
+		/** Practice only. */
+		accountId: text().references(() => accounts.id),
+		problemId: text()
+			.notNull()
+			.references(() => problems.id),
+		version: integer().notNull(),
+		inputBytes: integer().notNull(),
+		outputBytes: integer().notNull(),
+		/** Empty when the program ran cleanly, else what went wrong, like "TLE". */
+		verdict: text().notNull().default(''),
+		timeMs: integer().notNull().default(0),
+		/** Contest time when it arrived, for query penalties. Null for practice. */
+		contestTimeMs: integer(),
+		createdAt: now()
+	},
+	(t) => [
+		index('testbox_queries_team').on(t.contestId, t.teamId, t.problemId),
+		index('testbox_queries_account').on(t.accountId, t.problemId)
 	]
 );

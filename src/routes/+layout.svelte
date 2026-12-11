@@ -37,6 +37,12 @@
 				<a href="/c/{v.contestSlug}">{v.contestName}</a>
 			{:else}
 				<a href="/" aria-current={page.url.pathname === '/' ? 'page' : undefined}>Contests</a>
+				<a
+					href="/practice"
+					aria-current={page.url.pathname.startsWith('/practice') ? 'page' : undefined}
+				>
+					Practice
+				</a>
 				{#if v?.kind === 'account' && v.isAdmin}
 					<a
 						href="/admin"
