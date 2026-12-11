@@ -9,7 +9,7 @@
  * an admin moves them.
  */
 import { error } from '@sveltejs/kit';
-import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or, sql, type SQLWrapper } from 'drizzle-orm';
 import type { BatchItem } from 'drizzle-orm/batch';
 import type { Db } from './db/index.ts';
 import {
@@ -535,7 +535,9 @@ export async function canReadVersion(
 	problem: Problem,
 	version: number
 ): Promise<boolean> {
-	if (problem.visibility === 'archive' && problem.archiveVersion === version) return true;
+	if (problem.visibility === 'archive' && problem.archiveVersion === version) {
+		if (!(await hiddenByContest(db, problem.id))) return true;
+	}
 	if (!viewer) return false;
 	if ((await problemAccess(db, viewer, problem)).canEdit) return true;
 	const pins = (await problemPins(db, problem.id)).filter((p) => p.version === version);
@@ -546,4 +548,29 @@ export async function canReadVersion(
 		if (access.role === 'team' && hasStarted(p, now)) return true;
 	}
 	return false;
+}
+
+/**
+ * SQL that's true while a problem is in a contest that isn't over, which keeps it out of the
+ * practice archive (PLAN.md section 6.2): a contest that hasn't ended, or a private contest with
+ * no start time. Closed contests are over. `problemId` is a column or a value.
+ */
+export const inUnfinishedContest = (
+	problemId: SQLWrapper | string,
+	now = Date.now()
+) => sql`exists (
+	select 1 from ${contestProblems} cp join ${contests} c on c.id = cp.contest_id
+	where cp.problem_id = ${problemId} and c.state != 'closed' and (
+		(c.starts_at is not null and (c.duration_ms is null or c.starts_at + c.duration_ms > ${now}))
+		or (c.starts_at is null and c.visibility = 'private')
+	)
+)`;
+
+/** Whether an archived problem is hidden for now because a contest using it isn't over. */
+export async function hiddenByContest(db: Db, problemId: string): Promise<boolean> {
+	const [r] = await db
+		.select({ hidden: inUnfinishedContest(problemId) })
+		.from(problems)
+		.limit(1);
+	return !!r && Number(r.hidden) === 1;
 }

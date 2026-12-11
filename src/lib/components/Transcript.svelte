@@ -22,7 +22,7 @@
 		error = '';
 		fetch(url)
 			.then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-			.then((j) => (loaded = j))
+			.then((j) => (loaded = j as { transcript: Chunk[]; truncated: boolean }))
 			.catch(() => (error = "Couldn't load the transcript."));
 	});
 
