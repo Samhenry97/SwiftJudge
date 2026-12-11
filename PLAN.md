@@ -254,6 +254,8 @@ Settings are stored as JSON on contests and problems and checked with one schema
 - **Files** (tests, images, checkers) live in R2 once each under `blobs/<sha256>`, and rows hold only the hash. A new version copies rows, never data. Custom checkers use the Kattis output validator interface (exit 42 accepts, 43 rejects) and can bring helper files like `validate.h`.
 - **Statements** are rendered on the server. Raw HTML is escaped and images can only point at the problem's own files, because staff of other contests can edit shared problems.
 - **Problem package import.** Import the Kattis/ICPC problem package format (zip, up to 40 MB) with statements, samples, hidden tests, limits and checkers. Both the legacy and the 2023-07 layouts work, and LaTeX statements are roughly converted to Markdown for an editor to tidy. Export the same format.
+- **Solutions** are kept with the problem, not a version, each with the verdict it should get (accepted, wrong answer, time limit and so on). Package import keeps single-file solutions from `submissions/<verdict folder>/`, export writes them back, and staff can save more from the Test tab. Adding one never starts a new version.
+- **Test tab.** Anyone who can edit a problem can run code against every test of any of its versions, including one still being edited: pasted code, a file, or the kept solutions, one at a time or all at once. A test run isn't a submission. Nothing goes in D1, so it never locks a version, enters the audit log or touches a board. The practice room queues it behind official submissions and rejudges, in its box lane under the site-wide container cap, keeps it in Durable Object storage with failing output in R2, and deletes both after an hour. The tab shows per-test results with the diff view, flags a kept solution whose verdict doesn't match, and suggests a time limit of at least 1.5 times the slowest accepted test. Standard problems only until step 7.
 - **Contest problems** get a letter, a balloon colour and the divisions that include them.
 - **Tags** describe the topic, for example `graphs`, `dynamic programming` or `greedy`. Admins manage one shared tag list so the same idea doesn't end up under three spellings. Problems also get an optional difficulty (1 to 5).
 
@@ -414,6 +416,7 @@ IDs are random (ULIDs). Times are UTC milliseconds.
 | `problems` | id, slug, visibility (contest only, shared or archive), created_by, current_version, difficulty, archive_version, archived_at |
 | `problem_versions` | problem_id, version, title, statement_md, kind, settings (JSON), programs (JSON: checker, interactor, testbox, each a blob hash, language and extra files), created_by, updated_at, frozen_at |
 | `problem_files` | problem_id, version, name, kind (image or attachment), hash, size, content_type |
+| `problem_solutions` | id, problem_id, name (unique per problem), language_id, expected verdict, source_hash, source_size, created_by |
 | `problem_search` | FTS5 table over archived problems' titles and statement text |
 | `tags` | id, slug, name |
 | `problem_tags` | problem_id, tag_id |
@@ -430,7 +433,7 @@ IDs are random (ULIDs). Times are UTC milliseconds.
 | `balloons` | id, contest_id, team_id, problem_id, first_solve, claimed_by, delivered_at, revoked |
 | `problemset_locks` | contest_id, division_id, pdf_key, versions (JSON), locked_at |
 
-- **Nothing is deleted automatically.** Contests, submissions, logs and files stay until an admin deletes them. Deleting a contest asks for confirmation and writes the archive export to R2 first.
+- **Nothing is deleted automatically,** except staff test runs, which last an hour (section 6). Contests, submissions, logs and files stay until an admin deletes them. Deleting a contest asks for confirmation and writes the archive export to R2 first.
 - Outputs are stored in R2 only for failing tests and only up to the display cap. Accepted runs keep times and memory only.
 - `row_version` guards judge edits: an override sent against an old version is rejected with "Changed by another judge, reload."
 
@@ -484,7 +487,7 @@ What it got wrong, and what we do instead:
 1. **Spike: judging in Containers.** Done on 2026-12-10, see `spike/RESULTS.md`. isolate works, every limit holds, and CPU timing is steady enough.
 2. **Skeleton.** Done on 2026-12-10 and deployed to swiftjudge.com. SvelteKit app, D1 schema and migrations, Google, GitHub and password sign-in with email confirmation, contest logins with username patterns, sessions, roles, the activity log, the design tokens with light and dark mode, and the layout.
 3. **Problems and languages.** Built on 2026-12-10, not yet deployed or tried in a browser. Problem editor, versions, tests in R2, statement rendering with math, package import and export, language profiles.
-4. **Judging.** Built on 2026-12-10, not yet deployed. The judge image passes its smoke test in local Docker (all 8 languages and every verdict), but nothing has run in Cloudflare containers yet. The board preview for rejudges waits for scoring in step 5. Contest DO queue, `JudgeSlot` pool, judge agent, comparison, verdicts, auto or hold, audit log, judge queue with claims, diff view.
+4. **Judging.** Built on 2026-12-10. Staff test runs and kept solutions on the problem's Test tab added on 2026-12-11. The judge image passes its smoke test in local Docker (all 8 languages and every verdict), but nothing has run in Cloudflare containers yet. The board preview for rejudges waits for scoring in step 5. Contest DO queue, `JudgeSlot` pool, judge agent, comparison, verdicts, auto or hold, audit log, judge queue with claims, diff view.
 5. **Live contest.** Scoring, both boards, freeze, divisions, masking, audience link, projector mode, clock controls.
 6. **Team side.** Submit, live verdicts, sample runs and custom input, clarifications, announcements, rate limits.
 7. **Interactive and test box problems.**

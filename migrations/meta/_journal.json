@@ -36,6 +36,13 @@
       "when": 1796934198452,
       "tag": "0004_judging",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796965230132,
+      "tag": "0005_solutions",
+      "breakpoints": true
     }
   ]
 }

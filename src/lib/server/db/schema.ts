@@ -354,6 +354,31 @@ export const problemTests = sqliteTable(
 	(t) => [primaryKey({ columns: [t.problemId, t.version, t.ord] })]
 );
 
+/**
+ * Solutions kept with a problem for staff to test it: the Kattis package's `submissions/`
+ * folder. They belong to the problem, not a version, so adding one never starts a new version,
+ * and any version can be checked against them.
+ */
+export const problemSolutions = sqliteTable(
+	'problem_solutions',
+	{
+		id: text().primaryKey(),
+		problemId: text()
+			.notNull()
+			.references(() => problems.id),
+		/** File name, like "solution.py". Unique within the problem. */
+		name: text().notNull(),
+		languageId: text().notNull(),
+		/** The verdict it should get, like "AC" or "TLE". */
+		expected: text().notNull(),
+		sourceHash: text().notNull(),
+		sourceSize: integer().notNull(),
+		createdBy: text().notNull(),
+		createdAt: now()
+	},
+	(t) => [uniqueIndex('problem_solutions_name').on(t.problemId, t.name)]
+);
+
 /** Statement images and attachments teams can download. */
 export const problemFiles = sqliteTable(
 	'problem_files',

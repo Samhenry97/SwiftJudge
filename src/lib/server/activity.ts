@@ -28,6 +28,8 @@ export const ACTIONS = {
 	'problem.version_created': 'Started a new problem version',
 	'problem.visibility': 'Changed who can see a problem',
 	'problem.tags': "Changed a problem's tags",
+	'problem.solution_added': 'Added a solution to a problem',
+	'problem.solution_removed': 'Removed a solution from a problem',
 	'staff.added': 'Added staff',
 	'staff.removed': 'Removed staff',
 	'tag.created': 'Added a tag',

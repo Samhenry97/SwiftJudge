@@ -1,14 +1,11 @@
 import { error } from '@sveltejs/kit';
-import { env } from 'cloudflare:workers';
 import { loadContest } from '#lib/server/auth.ts';
 import { blobKey } from '#lib/server/blobs.ts';
+import { textFileResponse } from '#lib/server/text-file.ts';
 import { testFiles } from '#lib/server/judging/pages.ts';
 import { submissions } from '#lib/server/db/schema.ts';
 import { and, eq } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
-
-/** How much the diff view loads at once. */
-const CHUNK = 256 * 1024;
 
 /**
  * Files for judges: a test's input, expected answer or the team's output, or the source
@@ -32,20 +29,5 @@ export const GET: RequestHandler = async (event) => {
 		else if (f && which === 'input' && f.inputHash) key = blobKey(f.inputHash);
 		else if (f && which === 'answer' && f.answerHash) key = blobKey(f.answerHash);
 	}
-	if (!key) error(404, 'No file here.');
-	const offset = Math.max(0, Number(event.url.searchParams.get('offset')) || 0);
-	const whole = event.url.searchParams.has('download');
-	const object = await env.FILES.get(key, whole ? undefined : { range: { offset, length: CHUNK } });
-	if (!object) error(404, 'No file here.');
-	return new Response(object.body, {
-		headers: {
-			'content-type': 'text/plain; charset=utf-8',
-			'x-total-size': String(object.size),
-			'cache-control': 'private, no-store',
-			'x-content-type-options': 'nosniff',
-			...(whole
-				? { 'content-disposition': `attachment; filename="${event.params.id}-${ord}.${which}"` }
-				: {})
-		}
-	});
+	return textFileResponse(key, event.url, `${event.params.id}-${ord}.${which}`);
 };

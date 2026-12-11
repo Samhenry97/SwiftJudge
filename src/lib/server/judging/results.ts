@@ -29,12 +29,15 @@ import {
 import { KEEP_OUTPUT_BYTES, type JudgeRequest, type JudgeResponse } from './protocol.ts';
 import { jobKey, PRIORITY, type Job, type Lease } from './queue.ts';
 import { decidePublish, MAX_ATTEMPTS, PRACTICE_ROOM, publishAfterRejudge } from './rules.ts';
+import type { TestRunSpec } from './testruns.ts';
 
 export type Handout = {
 	key: string;
 	token: string;
 	submissionId: string;
 	rejudgeId: string | null;
+	/** For a staff test run, everything needed to judge it, since it has no row in D1. */
+	test?: TestRunSpec;
 };
 
 type Submission = typeof submissions.$inferSelect;
@@ -85,24 +88,66 @@ export async function buildRequest(
 	h: Handout,
 	getText: (hash: string) => Promise<string | null>
 ): Promise<{ request: JudgeRequest; files: string[] } | { error: string }> {
+	if (h.test) {
+		const t = h.test;
+		const [versionRow] = await db
+			.select()
+			.from(problemVersions)
+			.where(
+				and(eq(problemVersions.problemId, t.problemId), eq(problemVersions.version, t.version))
+			);
+		if (!versionRow) return { error: 'That problem version is missing.' };
+		// A test run has no contest, so it uses the problem's own settings.
+		const settings = resolveSettings(SYSTEM_DEFAULTS, null, versionRow.settings);
+		return requestFor(db, {
+			problemId: t.problemId,
+			version: t.version,
+			versionRow,
+			settings,
+			languageId: t.languageId,
+			source: t.source
+		});
+	}
 	const ctx = await loadContext(db, h.submissionId, await itemVersion(db, h));
 	if (!ctx) return { error: 'The submission or its problem version is missing.' };
-	const { sub, versionRow, settings } = ctx;
+	const source = await getText(ctx.sub.sourceHash);
+	if (source === null) return { error: 'The source file is missing from storage.' };
+	return requestFor(db, {
+		problemId: ctx.sub.problemId,
+		version: ctx.version,
+		versionRow: ctx.versionRow,
+		settings: ctx.settings,
+		languageId: ctx.sub.languageId,
+		source
+	});
+}
+
+/** The judge request for some source against a problem version. Shared by every kind of job. */
+async function requestFor(
+	db: Db,
+	j: {
+		problemId: string;
+		version: number;
+		versionRow: typeof problemVersions.$inferSelect;
+		settings: Settings;
+		languageId: string;
+		source: string;
+	}
+): Promise<{ request: JudgeRequest; files: string[] } | { error: string }> {
+	const { versionRow, settings, source } = j;
 	const programs: { checker?: ProgramRef } = versionRow.programs;
 
-	const langIds = [sub.languageId, programs.checker?.languageId].filter((x): x is string => !!x);
-	const [langs, tests, source] = await Promise.all([
+	const langIds = [j.languageId, programs.checker?.languageId].filter((x): x is string => !!x);
+	const [langs, tests] = await Promise.all([
 		db.select().from(languages).where(inArray(languages.id, langIds)),
 		db
 			.select()
 			.from(problemTests)
-			.where(and(eq(problemTests.problemId, sub.problemId), eq(problemTests.version, ctx.version)))
-			.orderBy(asc(problemTests.ord)),
-		getText(sub.sourceHash)
+			.where(and(eq(problemTests.problemId, j.problemId), eq(problemTests.version, j.version)))
+			.orderBy(asc(problemTests.ord))
 	]);
-	const lang = langs.find((l) => l.id === sub.languageId);
-	if (!lang) return { error: `Language ${sub.languageId} is missing.` };
-	if (source === null) return { error: 'The source file is missing from storage.' };
+	const lang = langs.find((l) => l.id === j.languageId);
+	if (!lang) return { error: `Language ${j.languageId} is missing.` };
 	if (!tests.length) return { error: 'The problem has no tests.' };
 
 	const limits = effectiveLimits(settings, lang);

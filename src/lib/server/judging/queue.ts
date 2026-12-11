@@ -5,18 +5,21 @@
  */
 import type { Lane } from './rules.ts';
 
-/** New official submissions first, then rejudges. */
-export const PRIORITY = { submission: 0, rejudge: 1 } as const;
+/** New official submissions first, then rejudges, then staff test runs. */
+export const PRIORITY = { submission: 0, rejudge: 1, test: 2 } as const;
 
 export type Job = {
-	/** "s:<submission>" or "r:<rejudge>:<submission>". */
+	/** "s:<submission>", "r:<rejudge>:<submission>" or "t:<test run>". */
 	key: string;
 	lane: Lane;
 	priority: number;
 	/** When it was queued, for first in, first out. */
 	at: number;
+	/** Empty for test runs. */
 	submissionId: string;
 	rejudgeId: string | null;
+	/** A staff test run, which lives in the room's storage instead of D1. */
+	testRunId?: string | null;
 	/** Times a slot has taken it, counting the current lease. */
 	attempts: number;
 };
@@ -25,6 +28,8 @@ export type Lease = { token: string; slot: string; expiresAt: number };
 
 export const jobKey = (submissionId: string, rejudgeId: string | null = null) =>
 	rejudgeId ? `r:${rejudgeId}:${submissionId}` : `s:${submissionId}`;
+
+export const testJobKey = (testRunId: string) => `t:${testRunId}`;
 
 const order = (a: Job, b: Job) =>
 	a.priority - b.priority || a.at - b.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);

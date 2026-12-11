@@ -43,7 +43,7 @@ export function languageAvailable(
 	return !!lang && lang.enabled && !settings.disabledLanguages.includes(lang.id);
 }
 
-function checkSource(source: string, settings: Settings): string | null {
+export function checkSource(source: string, settings: Settings): string | null {
 	if (!source.trim()) return 'Your source file is empty.';
 	const bytes = new TextEncoder().encode(source).byteLength;
 	const maxKb = settings.rateLimits.sourceKb;

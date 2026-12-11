@@ -51,6 +51,25 @@ describe('parsePackage', () => {
 		expect(p.program?.extras.map((f) => f.name)).toEqual(['validate.h']);
 	});
 
+	it('keeps single-file solutions from submissions/', () => {
+		const zip = zipSync({
+			'problem.yaml': strToU8('name: S\n'),
+			'data/sample/1.in': strToU8('1\n'),
+			'data/sample/1.ans': strToU8('1\n'),
+			'submissions/accepted/good.py': strToU8('print(1)'),
+			'submissions/wrong_answer/bad.cpp': strToU8('int main(){}'),
+			'submissions/time_limit_exceeded/slow.java': strToU8('class Main {}'),
+			'submissions/accepted/multi/a.py': strToU8('x'),
+			'submissions/mixed/m.py': strToU8('x')
+		});
+		const p = parsePackage(zip, lang);
+		expect(p.solutions.map((s) => [s.name, s.languageId, s.expected])).toEqual([
+			['good.py', 'python3', 'AC'],
+			['bad.cpp', 'cpp', 'WA']
+		]);
+		expect(p.warnings.some((w) => w.includes('Skipped 3 files in submissions/'))).toBe(true);
+	});
+
 	it('rejects junk', () => {
 		expect(() => parsePackage(strToU8('not a zip'), lang)).toThrow(/zip/);
 	});
@@ -76,7 +95,8 @@ describe('buildPackage', () => {
 				},
 				programs: {},
 				tests: [{ name: 'sample/1', isSample: true, inputHash: 'a', answerHash: 'b' }],
-				files: [{ name: 'c.png', kind: 'image', hash: 'c' }]
+				files: [{ name: 'c.png', kind: 'image', hash: 'c' }],
+				solutions: [{ name: 'sol.py', expected: 'TLE', sourceHash: 'c' }]
 			},
 			async (h) => blobs[h]
 		);
@@ -87,5 +107,6 @@ describe('buildPackage', () => {
 		expect(p.settings.comparison).toEqual({ floatRel: 0.001 });
 		expect(p.tests).toHaveLength(1);
 		expect(p.files[0].name).toBe('c.png');
+		expect(p.solutions.map((s) => [s.name, s.expected])).toEqual([['sol.py', 'TLE']]);
 	});
 });

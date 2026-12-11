@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import DiffView from '#lib/components/DiffView.svelte';
+	import TestResults from '#lib/components/TestResults.svelte';
 	import VerdictTag from '#lib/components/VerdictTag.svelte';
 	import { formatTime } from '#lib/format.ts';
 	import { VERDICTS, VERDICT_NAMES } from '#lib/verdicts.ts';
@@ -9,7 +9,6 @@
 	let { data, form }: PageProps = $props();
 	const s = $derived(data.sub);
 	const base = $derived(`/c/${data.contest.slug}/judge/s/${s.id}/file`);
-	let open = $state<number | null>(null);
 	let verdict = $state('');
 	$effect.pre(() => {
 		verdict = s.verdict ?? 'AC';
@@ -20,13 +19,6 @@
 		rejudge: 'Rejudged',
 		confirm: 'Confirmed',
 		override: 'Changed'
-	};
-	const SIGNALS: Record<number, string> = {
-		6: 'SIGABRT',
-		8: 'SIGFPE',
-		9: 'SIGKILL',
-		11: 'SIGSEGV',
-		25: 'SIGXFSZ'
 	};
 </script>
 
@@ -115,79 +107,7 @@
 
 {#if data.tests.length}
 	<h2>Tests</h2>
-	<div class="table-wrap">
-		<table class="table">
-			<thead>
-				<tr>
-					<th>#</th><th>Test</th><th>Verdict</th><th>CPU</th><th>Wall</th><th>Memory</th><th>
-						Exit
-					</th><th></th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each data.tests as t (t.ord)}
-					<tr>
-						<td class="num">{t.ord}</td>
-						<td class="mono">
-							{t.name ?? ''}{#if t.isSample}
-								<span class="tag">Sample</span>{/if}
-						</td>
-						<td>
-							{#if t.skipped}<span class="dim">Skipped</span>{:else}<VerdictTag
-									verdict={t.verdict}
-								/>{/if}
-						</td>
-						<td class="num">
-							{t.timeMs} ms
-							{#if t.slowerTimeMs !== null}<span
-									class="dim"
-									title="Ran twice because it was near the limit"
-								>
-									(rerun, other run {t.slowerTimeMs} ms)
-								</span>{/if}
-						</td>
-						<td class="num">{t.wallMs} ms</td>
-						<td class="num">{Math.round(t.memoryKb / 1024)} MB</td>
-						<td class="num">
-							{t.signal ? (SIGNALS[t.signal] ?? `signal ${t.signal}`) : (t.exitCode ?? '')}
-						</td>
-						<td>
-							{#if t.verdict !== 'AC' && !t.skipped}
-								<button
-									class="link-btn"
-									type="button"
-									onclick={() => (open = open === t.ord ? null : t.ord)}
-								>
-									{open === t.ord ? 'Hide' : 'Details'}
-								</button>
-							{/if}
-						</td>
-					</tr>
-					{#if open === t.ord}
-						<tr>
-							<td colspan="8" class="detail">
-								{#if t.message}<p><strong>Checker:</strong> {t.message}</p>{/if}
-								{#if t.stderr}<p><strong>stderr</strong></p>
-									<pre class="block">{t.stderr}</pre>{/if}
-								<p>
-									<a href="{base}/{t.ord}/input?download">Input</a> ·
-									<a href="{base}/{t.ord}/answer?download">Expected</a>
-									{#if t.hasOutput}· <a href="{base}/{t.ord}/output?download">Output</a>{/if}
-									{#if t.outputTruncated}<span class="dim">
-											(output was cut at {Math.round(t.outputBytes / 1024)} KB)
-										</span>{/if}
-								</p>
-								<DiffView
-									answerUrl="{base}/{t.ord}/answer"
-									outputUrl={t.hasOutput ? `${base}/${t.ord}/output` : null}
-								/>
-							</td>
-						</tr>
-					{/if}
-				{/each}
-			</tbody>
-		</table>
-	</div>
+	<TestResults tests={data.tests} fileBase={base} />
 {/if}
 
 {#if data.history.length}
@@ -252,9 +172,6 @@
 		overflow: auto;
 		font-size: 0.8rem;
 		white-space: pre-wrap;
-	}
-	.detail {
-		background: var(--surface);
 	}
 	.history {
 		padding-left: 1.2rem;

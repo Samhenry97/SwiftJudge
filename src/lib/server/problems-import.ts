@@ -26,6 +26,7 @@ import {
 	runBatch
 } from './problems.ts';
 import { activityRow } from './activity.ts';
+import { listSolutions, solutionWrites, type NewSolution } from './solutions.ts';
 import { slugify } from '../usernames.ts';
 import { problemFiles } from './db/schema.ts';
 import { SYSTEM_DEFAULTS, parseProblemSettings, resolveSettings } from '../settings.ts';
@@ -54,6 +55,7 @@ export type StoredPackage = {
 	programs: ProblemPrograms;
 	tests: NewTest[];
 	files: NewFile[];
+	solutions: NewSolution[];
 };
 
 /** Uploads a parsed package's files to R2 and returns rows ready to insert. */
@@ -75,6 +77,16 @@ export async function storePackage(p: ParsedPackage): Promise<StoredPackage> {
 	const files = await pool(p.files, 8, async (f) => {
 		const b = await putBlob(f.bytes, f.contentType);
 		return { name: f.name, kind: f.kind, hash: b.hash, size: b.size, contentType: f.contentType };
+	});
+	const solutions = await pool(p.solutions, 8, async (x) => {
+		const b = await putBlob(x.bytes, 'text/plain');
+		return {
+			name: x.name,
+			languageId: x.languageId,
+			expected: x.expected,
+			sourceHash: b.hash,
+			sourceSize: b.size
+		};
 	});
 	const programs: ProblemPrograms = {};
 	if (p.program) {
@@ -98,7 +110,8 @@ export async function storePackage(p: ParsedPackage): Promise<StoredPackage> {
 		settings: parseProblemSettings(p.settings).value,
 		programs,
 		tests: samplesFirst(tests),
-		files
+		files,
+		solutions
 	};
 }
 
@@ -129,16 +142,26 @@ export async function importIntoProblem(
 		...chunks(
 			s.files.map((f) => ({ ...f, problemId: problem.id, version })),
 			7
-		).map((c) => db.insert(problemFiles).values(c))
+		).map((c) => db.insert(problemFiles).values(c)),
+		// Solutions belong to the problem, not the version. The package's replace any with the
+		// same name and leave the rest.
+		...solutionWrites(
+			db,
+			problem.id,
+			actorId(viewer),
+			s.solutions,
+			s.solutions.map((x) => x.name)
+		)
 	]);
 	return { version, created };
 }
 
 /** A package zip of one version. */
 export async function exportVersion(db: Db, problem: Problem, v: ProblemVersion) {
-	const [tests, files] = await Promise.all([
+	const [tests, files, solutions] = await Promise.all([
 		getTests(db, problem.id, v.version),
-		getFiles(db, problem.id, v.version)
+		getFiles(db, problem.id, v.version),
+		listSolutions(db, problem.id)
 	]);
 	const settings = resolveSettings(SYSTEM_DEFAULTS, null, v.settings);
 	return buildPackage(
@@ -149,7 +172,8 @@ export async function exportVersion(db: Db, problem: Problem, v: ProblemVersion)
 			settings,
 			programs: v.programs,
 			tests,
-			files
+			files,
+			solutions
 		},
 		async (hash) => {
 			const o = await getBlob(hash);
@@ -178,6 +202,7 @@ export async function createProblem(
 	}
 	await runBatch(db, [
 		...insertProblem(db, { id, slug, createdBy: actorId(viewer), ...content }),
+		...solutionWrites(db, id, actorId(viewer), content.solutions),
 		...extra,
 		activityRow(db, viewer, {
 			contestId: opts.contestId ?? null,
@@ -195,5 +220,6 @@ export const emptyProblem = (title: string): StoredPackage => ({
 	settings: {},
 	programs: {},
 	tests: [],
-	files: []
+	files: [],
+	solutions: []
 });

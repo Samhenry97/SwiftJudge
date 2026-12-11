@@ -10,6 +10,13 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type { ProblemKind, ProblemPrograms } from './db/schema.ts';
 import { latexToMarkdown } from './statement.ts';
 import type { ProblemOverrides } from '../settings.ts';
+import {
+	isExpectedVerdict,
+	MAX_SOLUTION_BYTES,
+	SOLUTION_FOLDERS,
+	verdictForFolder,
+	type ExpectedVerdict
+} from '../solutions.ts';
 
 export const MAX_PACKAGE_BYTES = 40_000_000;
 export const MAX_UNPACKED_BYTES = 80_000_000;
@@ -20,6 +27,12 @@ export type ParsedProgram = {
 	languageId: string;
 	main: PackageFile;
 	extras: PackageFile[];
+};
+export type ParsedSolution = {
+	name: string;
+	languageId: string;
+	expected: ExpectedVerdict;
+	bytes: Uint8Array<ArrayBuffer>;
 };
 export type ParsedPackage = {
 	title: string;
@@ -39,6 +52,8 @@ export type ParsedPackage = {
 		contentType: string;
 	}[];
 	program: ParsedProgram | null;
+	/** From `submissions/<verdict folder>/`, for staff to test the problem with. */
+	solutions: ParsedSolution[];
 	warnings: string[];
 };
 
@@ -269,7 +284,29 @@ export function parsePackage(
 		}
 	}
 
-	return { title, statementMd, kind, settings, tests, files: out, program, warnings };
+	// Solutions: one file each, directly inside a verdict folder.
+	const solutions: ParsedSolution[] = [];
+	const skipped: string[] = [];
+	const seen = new Set<string>();
+	for (const n of names.filter((n) => n.startsWith('submissions/')).sort(naturalCompare)) {
+		const parts = n.split('/');
+		const expected = parts.length === 3 ? verdictForFolder(parts[1]) : null;
+		const languageId = languageFor(parts[2]?.split('.').pop() ?? '');
+		const bytes = files.get(n)!;
+		if (!expected || !languageId || bytes.length > MAX_SOLUTION_BYTES || seen.has(parts[2])) {
+			skipped.push(n.slice(12));
+			continue;
+		}
+		seen.add(parts[2]);
+		solutions.push({ name: parts[2], languageId, expected, bytes });
+	}
+	if (skipped.length) {
+		warnings.push(
+			`Skipped ${skipped.length} file${skipped.length === 1 ? '' : 's'} in submissions/ that aren't single-file solutions in a known language and verdict folder: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? ' and more' : ''}.`
+		);
+	}
+
+	return { title, statementMd, kind, settings, tests, files: out, program, solutions, warnings };
 }
 
 export type ExportInput = {
@@ -285,6 +322,7 @@ export type ExportInput = {
 	programs: ProblemPrograms;
 	tests: { name: string; isSample: boolean; inputHash: string; answerHash: string }[];
 	files: { name: string; kind: 'image' | 'attachment'; hash: string }[];
+	solutions?: { name: string; expected: string; sourceHash: string }[];
 };
 
 /** Builds a package zip. `read` fetches a blob's bytes by hash. */
@@ -334,6 +372,10 @@ export async function buildPackage(
 		const dir = `output_validators/${p.programs.interactor ? 'interactor' : 'checker'}/`;
 		zip[dir + prog.fileName] = await read(prog.hash);
 		for (const x of prog.extraFiles ?? []) zip[dir + x.name] = await read(x.hash);
+	}
+	for (const sol of p.solutions ?? []) {
+		if (!isExpectedVerdict(sol.expected)) continue;
+		zip[`submissions/${SOLUTION_FOLDERS[sol.expected]}/${sol.name}`] = await read(sol.sourceHash);
 	}
 	return zipSync(zip, { level: 6 });
 }

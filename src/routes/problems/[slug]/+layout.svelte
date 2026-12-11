@@ -9,6 +9,7 @@
 		{ href: `${base}/tests`, label: 'Tests' },
 		{ href: `${base}/files`, label: 'Files and checker' },
 		{ href: `${base}/settings`, label: 'Settings' },
+		{ href: `${base}/test`, label: 'Test' },
 		{ href: `${base}/versions`, label: 'Versions and sharing' }
 	]);
 </script>
