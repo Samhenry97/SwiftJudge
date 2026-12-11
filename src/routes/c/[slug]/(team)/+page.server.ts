@@ -1,7 +1,8 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { env } from 'cloudflare:workers';
 import { and, eq } from 'drizzle-orm';
-import { divisions } from '#lib/server/db/schema.ts';
+import { asTeamSees } from '#lib/board.ts';
+import { divisions, submissions } from '#lib/server/db/schema.ts';
 import { field } from '#lib/server/forms.ts';
 import { boardChanged } from '#lib/server/live-views.ts';
 import { joinContest, teamContext } from '#lib/server/team.ts';
@@ -24,7 +25,24 @@ export const load: PageServerLoad = async (event) => {
 				.where(eq(divisions.contestId, contest.id))
 				.orderBy(divisions.name)
 		: [];
-	return { canJoin, divisions: divs, signedIn: !!v };
+	// The team's own results. The feed updates them, but it carries only recent submissions, and
+	// staff who also have a team get the staff feed, which has none.
+	const mine = team
+		? (
+				await event.locals.db
+					.select({
+						id: submissions.id,
+						problemId: submissions.problemId,
+						state: submissions.state,
+						verdict: submissions.verdict,
+						published: submissions.published,
+						createdAt: submissions.createdAt
+					})
+					.from(submissions)
+					.where(and(eq(submissions.teamId, team.id), eq(submissions.contestId, contest.id)))
+			).map(asTeamSees)
+		: [];
+	return { canJoin, divisions: divs, signedIn: !!v, mine };
 };
 
 export const actions: Actions = {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ProblemLetter from '#lib/components/ProblemLetter.svelte';
 	import Statement from '#lib/components/Statement.svelte';
 	import VerdictTag from '#lib/components/VerdictTag.svelte';
 	import SampleList from '#lib/components/solve/SampleList.svelte';
@@ -46,7 +47,7 @@
 </svelte:head>
 
 <h1>
-	<span class="letter" style:--balloon={data.color ?? 'var(--line)'}>{data.letter}</span>
+	<ProblemLetter letter={data.letter} index={data.index} size="lg" />
 	{p.title}
 </h1>
 <ProblemFacts
@@ -143,17 +144,6 @@
 		align-items: center;
 		gap: 0.75rem;
 		margin-top: 0;
-	}
-	.letter {
-		display: inline-grid;
-		place-items: center;
-		width: 2.4rem;
-		height: 2.4rem;
-		border-radius: 50%;
-		border: var(--outline);
-		box-shadow: inset 0 -0.4rem 0 var(--balloon);
-		font-size: 1.2rem;
-		flex: none;
 	}
 	:global(.problem) h2,
 	.mine h2 {

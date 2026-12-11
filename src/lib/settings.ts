@@ -58,6 +58,11 @@ export interface ContestOnlySettings {
 	projectorTheme: 'auto' | 'light' | 'dark';
 	/** Judge containers per lane (PLAN.md section 3). */
 	pools: { judge: number; box: number };
+	/**
+	 * How many of each pool stay running while idle, from `leadMinutes` before the start to the
+	 * end. Null keeps the whole pool warm. Contests without a start time never warm.
+	 */
+	warm: { judge: number | null; box: number | null; leadMinutes: number };
 	/** Language IDs turned off for this contest. Site-wide disabled languages are off everywhere. */
 	disabledLanguages: string[];
 }
@@ -103,11 +108,13 @@ export const SYSTEM_DEFAULTS: Settings = {
 	unmaskOnUnfreeze: false,
 	projectorTheme: 'auto',
 	pools: { judge: 8, box: 2 },
+	warm: { judge: null, box: null, leadMinutes: 5 },
 	disabledLanguages: []
 };
 
 /** Hard bounds, so a typo can't ask for a 10-minute time limit or 100 judges. */
 export const MAX_POOL = { judge: 32, box: 8 };
+export const MAX_WARM_LEAD_MINUTES = 60;
 
 /** Top-level keys a problem may set. */
 export const PROBLEM_KEYS = [
@@ -308,6 +315,19 @@ export function parseContestSettings(input: unknown): Parsed<ContestOverrides> {
 		if (int(p.box, 0, MAX_POOL.box)) o.box = p.box as number;
 		else if (p.box !== undefined) bad(`Use 0 to ${MAX_POOL.box} sample run judges.`);
 		out.pools = o;
+	}
+	if (input.warm !== undefined && isPlainObject(input.warm)) {
+		const w = input.warm;
+		const o: ContestOverrides['warm'] = {};
+		for (const lane of ['judge', 'box'] as const) {
+			if (w[lane] === null || int(w[lane], 0, MAX_POOL[lane])) o[lane] = w[lane] as number | null;
+			else if (w[lane] !== undefined)
+				bad(`Keep 0 to ${MAX_POOL[lane]} judges warm, or the whole pool.`);
+		}
+		if (int(w.leadMinutes, 0, MAX_WARM_LEAD_MINUTES)) o.leadMinutes = w.leadMinutes as number;
+		else if (w.leadMinutes !== undefined)
+			bad(`Start warming 0 to ${MAX_WARM_LEAD_MINUTES} minutes before the start.`);
+		out.warm = o;
 	}
 	if (input.disabledLanguages !== undefined) {
 		if (Array.isArray(input.disabledLanguages)) {

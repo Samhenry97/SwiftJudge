@@ -42,22 +42,37 @@ export const LEASE_MS = 3 * 60_000;
 /** A judge's claim on a held submission lapses after this long without activity. */
 export const CLAIM_MS = 10 * 60_000;
 
-/** Practice has no contest settings, so its pool is fixed and small. */
-export const PRACTICE_POOL = 2;
+/** The most sample run judges practice may have. Site admins pick the size up to this. */
+export const MAX_PRACTICE_POOL = 8;
 export const PRACTICE_ROOM = 'practice';
 
 export type Lane = 'judge' | 'box';
 
 export type Pools = { judge: number; box: number };
 
+const clamp = (n: number, max: number) => Math.max(0, Math.min(max, Math.floor(n)));
+
 /** Pool sizes, clamped so a bad setting can't start more than the hard maximum. */
-export function poolsFor(settings: Pick<Settings, 'pools'> | null): Pools {
-	if (!settings) return { judge: 0, box: PRACTICE_POOL };
-	const clamp = (n: number, max: number) => Math.max(0, Math.min(max, Math.floor(n)));
+export function poolsFor(settings: Pick<Settings, 'pools'>): Pools {
 	return {
 		judge: clamp(settings.pools.judge, MAX_POOL.judge),
 		box: clamp(settings.pools.box, MAX_POOL.box)
 	};
+}
+
+/** How many of each pool stay warm. Null in the settings means the whole pool. */
+export function warmFor(settings: Pick<Settings, 'warm'>, pools: Pools): Pools {
+	const n = (w: number | null, pool: number) => (w === null ? pool : clamp(w, pool));
+	return { judge: n(settings.warm.judge, pools.judge), box: n(settings.warm.box, pools.box) };
+}
+
+/** Practice only judges in the box lane, sized from the site's judge settings. */
+export function practicePools(practice: { box: number; warm: number }): {
+	pools: Pools;
+	warm: Pools;
+} {
+	const box = clamp(practice.box, MAX_PRACTICE_POOL);
+	return { pools: { judge: 0, box }, warm: { judge: 0, box: clamp(practice.warm, box) } };
 }
 
 /** Fixed slot names, so slots can only ever exist under names we choose (PLAN.md section 1). */
@@ -70,13 +85,13 @@ export function parseSlotName(name: string): { room: string; lane: Lane; index: 
 }
 
 /**
- * Whether the pool should be warm now: from a couple of minutes before the start to the end,
- * pauses included. Permanent contests (no start) start judges on demand instead.
+ * Whether the pool should be warm now: from `leadMs` before the start to the end, pauses
+ * included. Permanent contests (no start) start judges on demand instead.
  */
-export function shouldWarm(c: ClockInput, now: number): boolean {
+export function shouldWarm(c: ClockInput, now: number, leadMs: number): boolean {
 	if (c.startsAt === null || c.durationMs === null) return false;
 	const s = clockState(c, now);
-	if (s.phase === 'before') return now >= c.startsAt - 2 * 60_000;
+	if (s.phase === 'before') return now >= c.startsAt - leadMs;
 	return s.phase === 'running' || s.phase === 'paused';
 }
 

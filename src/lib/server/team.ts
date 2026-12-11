@@ -144,11 +144,14 @@ const inDivision = (row: { divisions: string[] | null }, team: Team | null) =>
 export async function visibleProblems(db: Db, ctx: TeamContext) {
 	if (!ctx.open) return [];
 	const rows = await contestProblemRows(db, ctx.contest.id);
+	// The index counts every problem in the contest, so a letter keeps its colour across divisions.
 	return rows
+		.map((r, index) => ({ ...r, index }))
 		.filter((r) => inDivision(r, ctx.staff ? null : ctx.team))
 		.map((r) => ({
 			id: r.problem.id,
 			letter: r.letter,
+			index: r.index,
 			color: r.color,
 			title: r.version.title,
 			kind: r.version.kind
@@ -160,15 +163,17 @@ export async function contestProblem(
 	db: Db,
 	ctx: TeamContext,
 	letter: string
-): Promise<(SolveTarget & Pick<ProblemRow, 'letter' | 'color'>) | null> {
+): Promise<(SolveTarget & Pick<ProblemRow, 'letter' | 'color'> & { index: number }) | null> {
 	if (!ctx.open) return null;
 	const rows = await contestProblemRows(db, ctx.contest.id);
-	const row = rows.find((r) => r.letter === letter);
+	const index = rows.findIndex((r) => r.letter === letter);
+	const row = rows[index];
 	if (!row || !inDivision(row, ctx.staff ? null : ctx.team)) return null;
 	return {
 		problem: row.problem,
 		version: row.version,
 		letter: row.letter,
+		index,
 		color: row.color,
 		settings: resolveSettings(SYSTEM_DEFAULTS, ctx.contest.settings, row.version.settings)
 	};

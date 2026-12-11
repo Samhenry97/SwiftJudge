@@ -16,7 +16,7 @@ import { testShares, type JudgeProgress } from '../../progress.ts';
 import { runCapMs } from '../judging/runs.ts';
 import { buildRequest, judgingError, type Handout } from '../judging/results.ts';
 import { parseSlotName } from '../judging/rules.ts';
-import { fleetStub, maxJudges, roomStub } from '../judging/stubs.ts';
+import { fleetStub, roomStub } from '../judging/stubs.ts';
 
 const PORT = 8080;
 const MINUTE = 60_000;
@@ -40,6 +40,8 @@ export class JudgeSlot extends DurableObject<Env> {
 	private loop: Promise<void> | null = null;
 	private starting: Promise<boolean> | null = null;
 	private name = '';
+	/** Set while an admin or the site cap stops this judge, so the job doesn't count as failed. */
+	private stopping = false;
 
 	private get container(): Container {
 		const c = this.ctx.container;
@@ -111,6 +113,22 @@ export class JudgeSlot extends DurableObject<Env> {
 		this.name ||= name;
 		if (this.loop) return;
 		await this.stopContainer('gave its seat to waiting work');
+	}
+
+	/**
+	 * An admin stopped this judge, or the site cap went down. A job in progress fails and goes
+	 * back on the queue. If more work waits, the slot may start again.
+	 */
+	async stop(name: string, reason: string): Promise<void> {
+		this.name ||= name;
+		this.stopping = true;
+		try {
+			await this.stopContainer(reason);
+			// Let a job in progress see its connection drop before clearing the flag.
+			await scheduler.wait(1000);
+		} finally {
+			this.stopping = false;
+		}
 	}
 
 	/** Judges one job. Null means the container failed, so the job went back to the queue. */
@@ -260,9 +278,11 @@ export class JudgeSlot extends DurableObject<Env> {
 				await this.stopContainer('job took too long');
 				return 'too long';
 			}
-			console.error('judge container failed', this.name, e);
-			await this.stopContainer('judge failed');
-			await rooms.giveBack(room, h);
+			const stopped = this.stopping;
+			if (!stopped) console.error('judge container failed', this.name, e);
+			await this.stopContainer(stopped ? 'stopped' : 'judge failed');
+			// A job cut off by a deliberate stop goes back without counting as a failed attempt.
+			await rooms.giveBack(room, h, stopped);
 			return 'failed';
 		} finally {
 			clearInterval(renew);
@@ -329,7 +349,7 @@ export class JudgeSlot extends DurableObject<Env> {
 	private async ensureContainer(work: boolean): Promise<boolean> {
 		if (this.running) {
 			const fleet = fleetStub(this.env);
-			if (await fleet.acquire(this.name, maxJudges(this.env), work)) return true;
+			if (await fleet.acquire(this.name, work)) return true;
 			// The seat went to another slot and the fleet is full.
 			await this.stopContainer('lost its seat');
 			return false;
@@ -340,7 +360,7 @@ export class JudgeSlot extends DurableObject<Env> {
 
 	private async start(work: boolean): Promise<boolean> {
 		const fleet = fleetStub(this.env);
-		if (!(await fleet.acquire(this.name, maxJudges(this.env), work))) {
+		if (!(await fleet.acquire(this.name, work))) {
 			console.warn('judge fleet is full', this.name);
 			return false;
 		}
@@ -375,6 +395,8 @@ export class JudgeSlot extends DurableObject<Env> {
 				await r.body?.cancel();
 				if (r.ok) {
 					this.devUp = true;
+					const size = this.devAgent ? 'local Docker' : custom ? 'custom' : 'standard-2';
+					await fleet.started(this.name, size);
 					return true;
 				}
 			} catch {
@@ -424,7 +446,7 @@ export class JudgeSlot extends DurableObject<Env> {
 			await this.stopContainer('idle');
 			return;
 		}
-		if (!(await fleetStub(this.env).heartbeat(this.name, maxJudges(this.env)))) {
+		if (!(await fleetStub(this.env).heartbeat(this.name))) {
 			await this.stopContainer('fleet full');
 			return;
 		}

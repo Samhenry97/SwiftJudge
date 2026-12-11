@@ -32,6 +32,9 @@ const boolOf = (form: FormData, key: string) => {
 	const v = str(form, key);
 	return v === 'yes' ? true : v === 'no' ? false : undefined;
 };
+/** For warm counts: empty inherits, "all" keeps the whole pool warm. */
+const warmOf = (form: FormData, key: string) =>
+	str(form, key).toLowerCase() === 'all' ? null : intOf(form, key);
 /** For float tolerances: empty inherits, "off" means exact comparison. */
 const tolOf = (form: FormData, key: string) => {
 	const v = str(form, key).toLowerCase();
@@ -112,6 +115,11 @@ export function contestSettingsFromForm(
 		unmaskOnUnfreeze: boolOf(form, 'unmaskOnUnfreeze'),
 		projectorTheme: str(form, 'projectorTheme') || undefined,
 		pools: { judge: intOf(form, 'pools.judge'), box: intOf(form, 'pools.box') },
+		warm: {
+			judge: warmOf(form, 'warm.judge'),
+			box: warmOf(form, 'warm.box'),
+			leadMinutes: intOf(form, 'warm.leadMinutes')
+		},
 		disabledLanguages: languageIds.filter((id) => form.get(`lang.${id}`) !== 'on')
 	};
 	// A rate needs both halves. Half-filled ones are reported, empty ones inherit.

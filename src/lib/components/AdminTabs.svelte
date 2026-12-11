@@ -11,6 +11,7 @@
 		{ href: '/problems', label: 'Problems' },
 		{ href: '/admin/languages', label: 'Languages' },
 		{ href: '/admin/tags', label: 'Tags' },
+		{ href: '/admin/judges', label: 'Judges' },
 		{ href: '/admin/activity', label: 'Activity' }
 	];
 </script>

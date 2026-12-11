@@ -26,7 +26,7 @@ export const load: PageServerLoad = async (event) => {
 	if (!p) error(404, 'No problem here, or not yet.');
 	return {
 		letter: p.letter,
-		color: p.color,
+		index: p.index,
 		isTeam: !!ctx.team,
 		...(await problemPage(event.locals.db, env.FILES, ctx, p))
 	};

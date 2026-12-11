@@ -60,13 +60,15 @@ import {
 	PRACTICE_ROOM,
 	parseSlotName,
 	poolsFor,
+	practicePools,
 	rateLimitWait,
 	shouldWarm,
 	slotName,
+	warmFor,
 	type Lane,
 	type Pools
 } from '../judging/rules.ts';
-import { slotStub } from '../judging/stubs.ts';
+import { fleetStub, slotStub } from '../judging/stubs.ts';
 import {
 	buildBoards,
 	feedFor,
@@ -114,6 +116,11 @@ export class ContestRoom extends DurableObject<Env> {
 	private loading: Promise<void> | null = null;
 	private room = '';
 	private pools: Pools = { judge: 0, box: 0 };
+	/** How many of each pool stay up while idle, during the warm window. */
+	private warm: Pools = { judge: 0, box: 0 };
+	private warmLeadMs = 5 * MINUTE;
+	/** Practice reads its pool from JudgeFleet, at most this often. */
+	private practiceReadAt = 0;
 	private contest: ContestTimes | null = null;
 	/** Slots that are pulling work now. A slot leaves when it asks and gets nothing. */
 	private active = new Set<string>();
@@ -162,7 +169,10 @@ export class ContestRoom extends DurableObject<Env> {
 
 	private async refreshContest() {
 		if (this.room === PRACTICE_ROOM) {
-			this.pools = poolsFor(null);
+			if (Date.now() - this.practiceReadAt < 30_000) return;
+			const { practice } = await fleetStub(this.env).config();
+			({ pools: this.pools, warm: this.warm } = practicePools(practice));
+			this.practiceReadAt = Date.now();
 			return;
 		}
 		const [c] = await this.db
@@ -177,10 +187,10 @@ export class ContestRoom extends DurableObject<Env> {
 			.where(eq(contests.id, this.room));
 		if (!c) throw new Error(`No contest ${this.room}`);
 		this.contest = { ...c, pauses: await loadPauses(this.db, this.room) };
-		this.pools =
-			c.state === 'closed'
-				? { judge: 0, box: 0 }
-				: poolsFor(resolveSettings(SYSTEM_DEFAULTS, c.settings, null));
+		const settings = resolveSettings(SYSTEM_DEFAULTS, c.settings, null);
+		this.pools = c.state === 'closed' ? { judge: 0, box: 0 } : poolsFor(settings);
+		this.warm = warmFor(settings, this.pools);
+		this.warmLeadMs = settings.warm.leadMinutes * MINUTE;
 	}
 
 	/** Adds anything in D1, and any unfinished test run, that the queue doesn't have yet. */
@@ -226,6 +236,8 @@ export class ContestRoom extends DurableObject<Env> {
 
 	/** Results, the clock, settings or teams changed. Rebuilds the boards and tells sockets. */
 	async changed(room: string): Promise<void> {
+		// For practice, the site's judge settings may have changed.
+		this.practiceReadAt = 0;
 		await this.ready(room);
 		// The clock may have moved, so warming may start at a different time.
 		await this.schedule();
@@ -486,7 +498,14 @@ export class ContestRoom extends DurableObject<Env> {
 	async status(room: string) {
 		await this.ready(room);
 		const now = Date.now();
-		return { ...this.queue.counts(now), pools: this.pools, active: [...this.active].sort() };
+		return {
+			...this.queue.counts(now),
+			pools: this.pools,
+			warm: this.warm,
+			warmNow: this.warmNow(now),
+			warmLeadMinutes: this.warmLeadMs / MINUTE,
+			active: [...this.active].sort()
+		};
 	}
 
 	// ---------------------------------------------------------------------------------------
@@ -628,12 +647,19 @@ export class ContestRoom extends DurableObject<Env> {
 		await this.wake();
 	}
 
-	/** Whether a slot's container should stay up while idle: during a contest's warm window. */
+	/** Whether a slot's container should stay up while idle: one of the warm ones, while warm. */
 	async keepWarm(room: string, slot: string): Promise<boolean> {
 		await this.ready(room);
 		const p = parseSlotName(slot);
-		if (!p || p.index >= this.pools[p.lane] || !this.contest) return false;
-		return this.contest.state !== 'closed' && shouldWarm(this.contest, Date.now());
+		if (!p || p.index >= this.warm[p.lane]) return false;
+		return this.warmNow(Date.now());
+	}
+
+	/** A contest warms from its lead time to its end. Practice stays warm if the site says so. */
+	private warmNow(now: number): boolean {
+		if (this.room === PRACTICE_ROOM) return this.warm.box > 0;
+		if (!this.contest || this.contest.state === 'closed') return false;
+		return shouldWarm(this.contest, now, this.warmLeadMs);
 	}
 
 	// ---------------------------------------------------------------------------------------
@@ -697,22 +723,28 @@ export class ContestRoom extends DurableObject<Env> {
 		}
 	}
 
-	/** Wakes idle slots, one per waiting job, up to the pool size. */
-	private async wake(warmAll = false) {
+	/**
+	 * Wakes idle slots, one per waiting job, up to the pool size. With `warming`, also starts the
+	 * pool's warm slots, which come first in the pool.
+	 */
+	private async wake(warming = false) {
 		const now = Date.now();
 		for (const lane of ['judge', 'box'] as Lane[]) {
-			let waiting = warmAll ? Infinity : this.queue.available(lane, now).length;
-			for (let i = 0; i < this.pools[lane] && waiting > 0; i++) {
+			const warmCount = warming ? this.warm[lane] : 0;
+			let waiting = this.queue.available(lane, now).length;
+			for (let i = 0; i < this.pools[lane] && (i < warmCount || waiting > 0); i++) {
 				const name = slotName(this.room, lane, i);
+				const warm = i < warmCount;
 				if (this.active.has(name)) {
 					waiting--;
 					continue;
 				}
-				if (!warmAll) this.active.add(name);
+				// A warm slot pulls waiting work too, and marks itself active when it takes some.
+				if (!warm) this.active.add(name);
 				waiting--;
 				this.ctx.waitUntil(
 					slotStub(this.env, name)
-						.wake(name, warmAll)
+						.wake(name, warm)
 						.catch((e: unknown) => {
 							this.active.delete(name);
 							console.error('waking slot failed', name, e);
@@ -728,10 +760,10 @@ export class ContestRoom extends DurableObject<Env> {
 		const times: number[] = [];
 		const lease = this.queue.nextExpiry();
 		if (lease !== null) times.push(lease + 1000);
-		if (this.contest && this.contest.state !== 'closed' && this.contest.startsAt !== null) {
-			if (shouldWarm(this.contest, now)) times.push(now + MINUTE);
-			else if (this.contest.startsAt - 2 * MINUTE > now)
-				times.push(this.contest.startsAt - 2 * MINUTE);
+		if (this.warmNow(now)) times.push(now + MINUTE);
+		else if (this.contest && this.contest.state !== 'closed' && this.contest.startsAt !== null) {
+			const warmAt = this.contest.startsAt - this.warmLeadMs;
+			if (warmAt > now) times.push(warmAt);
 		}
 		if (this.queue.size) times.push(now + 5 * MINUTE);
 		if (this.room === PRACTICE_ROOM) {
@@ -750,9 +782,7 @@ export class ContestRoom extends DurableObject<Env> {
 		await this.ready(room);
 		await this.expire();
 		await this.cleanTestRuns();
-		if (this.contest && this.contest.state !== 'closed' && shouldWarm(this.contest, Date.now())) {
-			await this.wake(true);
-		} else await this.wake();
+		await this.wake(this.warmNow(Date.now()));
 		await this.schedule();
 	}
 }

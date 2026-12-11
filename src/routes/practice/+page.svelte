@@ -2,6 +2,7 @@
 	import DifficultyMeter from '#lib/components/DifficultyMeter.svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import Picker from '#lib/components/Picker.svelte';
+	import SuccessRate from '#lib/components/SuccessRate.svelte';
 	import VerdictTag from '#lib/components/VerdictTag.svelte';
 	import { DIFFICULTY_LEVELS, DIFFICULTY_NAMES } from '#lib/difficulty.ts';
 	import { enhance } from '$app/forms';
@@ -54,11 +55,6 @@
 		if (data.filters.sort !== col) return undefined;
 		return ascending(col) ? 'ascending' : 'descending';
 	}
-
-	const rate = (p: { solvers: number; tried: number }) =>
-		p.tried ? Math.round((100 * p.solvers) / p.tried) : null;
-	/** Below this many people, the bar fades, so a rate from a handful of tries doesn't look solid. */
-	const FEW_TRIED = 5;
 </script>
 
 <svelte:head>
@@ -187,18 +183,8 @@
 								{#if p.difficulty}<DifficultyMeter level={p.difficulty} showName={false} />{/if}
 							</td>
 							<td class="num">{p.solvers}</td>
-							<td
-								class="num"
-								title={p.tried
-									? `${p.solvers} of ${p.tried} people who tried solved it`
-									: undefined}
-							>
-								{#if rate(p) !== null}
-									<span class="rate" class:few={p.tried < FEW_TRIED}>
-										<span class="bar" aria-hidden="true" style:--r="{rate(p)}%"></span>
-										{rate(p)}%
-									</span>
-								{/if}
+							<td class="num">
+								<SuccessRate solved={p.solvers} tried={p.tried} who="people" />
 							</td>
 							{#if data.signedIn}<td>
 									{#if p.status}<VerdictTag verdict={p.status} code />{/if}
@@ -273,22 +259,6 @@
 		white-space: nowrap;
 		color: var(--text-dim);
 		background: color-mix(in srgb, var(--text-dim) 13%, transparent);
-	}
-	.rate {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.45rem;
-	}
-	.bar {
-		width: 3rem;
-		height: 0.3rem;
-		border-radius: 999px;
-		background:
-			linear-gradient(var(--text-dim), var(--text-dim)) left / var(--r) 100% no-repeat,
-			color-mix(in srgb, var(--text-dim) 18%, transparent);
-	}
-	.few .bar {
-		opacity: 0.4;
 	}
 	.sort {
 		display: inline-flex;

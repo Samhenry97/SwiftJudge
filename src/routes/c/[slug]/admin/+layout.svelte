@@ -10,6 +10,7 @@
 		{ href: `${base}/problems`, label: 'Problems' },
 		{ href: `${base}/teams`, label: 'Teams' },
 		{ href: `${base}/settings`, label: 'Settings' },
+		{ href: `${base}/judges`, label: 'Judges' },
 		{ href: `${base}/logins`, label: 'Logins' },
 		{ href: `${base}/staff`, label: 'Staff' },
 		{ href: `${base}/activity`, label: 'Activity' }

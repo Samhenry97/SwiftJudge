@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import ProblemLetter from '#lib/components/ProblemLetter.svelte';
+	import SuccessRate from '#lib/components/SuccessRate.svelte';
+	import VerdictTag from '#lib/components/VerdictTag.svelte';
 	import { getFeed } from '#lib/feed.svelte.ts';
 	import { formatClock } from '#lib/clock.ts';
 	import type { PageProps } from './$types';
@@ -10,19 +13,22 @@
 	const clock = $derived(msg && feed ? feed.ticker.clock(msg.clock) : null);
 	const base = $derived(`/c/${data.contest.slug}`);
 
-	/** Each problem's status for this team, from its own submissions. */
-	const status = $derived.by(() => {
-		const out = new Map<string, 'solved' | 'pending' | 'tried'>();
-		for (const s of msg?.team?.submissions ?? []) {
+	/**
+	 * Each problem's result for this team, as on the practice list: Accepted once solved, otherwise
+	 * its latest submission, which may still be judging.
+	 */
+	const mine = $derived.by(() => {
+		const byId = new Map(data.mine.map((s) => [s.id, s]));
+		for (const s of msg?.team?.submissions ?? []) byId.set(s.id, s);
+		const out = new Map<string, { verdict: string | null; at: number }>();
+		for (const s of byId.values()) {
 			const now = out.get(s.problemId);
-			if (now === 'solved') continue;
-			if (s.verdict === 'AC') out.set(s.problemId, 'solved');
-			else if (s.verdict === null) out.set(s.problemId, 'pending');
-			else if (!now) out.set(s.problemId, 'tried');
+			if (now?.verdict === 'AC') continue;
+			if (s.verdict === 'AC' || !now || s.createdAt > now.at)
+				out.set(s.problemId, { verdict: s.verdict, at: s.createdAt });
 		}
 		return out;
 	});
-	const LABEL = { solved: 'Solved', pending: 'Judging', tried: 'Not solved yet' };
 	const KIND: Record<string, string> = {
 		standard: 'Standard',
 		interactive: 'Interactive',
@@ -30,8 +36,6 @@
 	};
 	const showKind = $derived(data.problems.some((p) => p.kind !== 'standard'));
 	const stats = $derived(msg?.stats ?? {});
-	const percent = (s: { solved: number; tried: number } | undefined) =>
-		s?.tried ? `${Math.round((100 * s.solved) / s.tried)}%` : '';
 </script>
 
 <svelte:head><title>{data.contest.name} · SwiftJudge</title></svelte:head>
@@ -45,30 +49,31 @@
 					{#if showKind}<th>Kind</th>{/if}
 					<th class="num">Solves</th>
 					<th class="num">Success</th>
-					{#if data.team}<th class="you"><span class="sr-only">Your result</span></th>{/if}
+					{#if data.team}<th>You</th>{/if}
 				</tr>
 			</thead>
 			<tbody>
 				{#each data.problems as p (p.id)}
-					{@const st = status.get(p.id)}
+					{@const m = mine.get(p.id)}
 					{@const s = stats[p.id]}
 					<tr>
 						<td>
 							<a class="problem" href="{base}/p/{p.letter}">
-								<span class="letter" style:--balloon={p.color ?? 'var(--line)'}>{p.letter}</span>
+								<ProblemLetter letter={p.letter} index={p.index} />
 								<span class="title">{p.title}</span>
 							</a>
 						</td>
 						{#if showKind}<td>{KIND[p.kind]}</td>{/if}
 						<td class="num">{s?.solved ?? 0}</td>
-						<td
-							class="num"
-							title={s?.tried ? `${s.solved} of ${s.tried} teams who tried solved it` : undefined}
-						>
-							{percent(s)}
+						<td class="num">
+							<SuccessRate solved={s?.solved ?? 0} tried={s?.tried ?? 0} who="teams" />
 						</td>
-						{#if data.team}<td class="you">
-								{#if st}{@render icon(st)}{/if}
+						{#if data.team}<td>
+								{#if m}<VerdictTag
+										verdict={m.verdict}
+										state={m.verdict ? 'done' : 'judging'}
+										code
+									/>{/if}
 							</td>{/if}
 					</tr>
 				{/each}
@@ -111,16 +116,6 @@
 	</p>
 {/if}
 
-{#snippet icon(st: 'solved' | 'pending' | 'tried')}
-	<svg class="status {st}" viewBox="0 0 16 16" role="img" aria-label={LABEL[st]}>
-		<title>{LABEL[st]}</title>
-		<circle cx="8" cy="8" r="6.5" />
-		{#if st === 'solved'}<path d="M5 8.2l2 2 4-4.2" />
-		{:else if st === 'pending'}<path d="M8 4.8V8l2 1.3" />
-		{:else}<path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" />{/if}
-	</svg>
-{/snippet}
-
 <style>
 	.problem {
 		display: inline-flex;
@@ -132,42 +127,11 @@
 	.problem:hover .title {
 		text-decoration: underline;
 	}
-	.letter {
-		display: inline-grid;
-		place-items: center;
-		width: 2.2rem;
-		height: 2.2rem;
-		border-radius: 50%;
-		border: var(--outline);
-		box-shadow: inset 0 -0.35rem 0 var(--balloon);
-		font-family: var(--font-display);
-		font-weight: 800;
-	}
 	.title {
 		font-weight: 600;
 	}
-	.you {
-		width: 2.5rem;
-		text-align: center;
-	}
-	.status {
-		width: 1.25rem;
-		height: 1.25rem;
+	.table td {
 		vertical-align: middle;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 1.7;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
-	.solved {
-		color: var(--verdict-accepted);
-	}
-	.pending {
-		color: var(--verdict-pending);
-	}
-	.tried {
-		color: var(--verdict-wrong);
 	}
 	.countdown {
 		text-align: center;

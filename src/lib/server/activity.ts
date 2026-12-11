@@ -55,6 +55,7 @@ export const ACTIONS = {
 	'rejudge.applied': 'Applied a rejudge',
 	'rejudge.discarded': 'Discarded a rejudge',
 	'judges.stopped': 'Stopped a judge',
+	'judges.limits_changed': 'Changed the site judge limits',
 	'clarification.answered': 'Answered a clarification',
 	'announcement.posted': 'Posted an announcement',
 	'announcement.deleted': 'Deleted an announcement'

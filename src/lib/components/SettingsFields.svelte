@@ -23,6 +23,7 @@
 
 	const yesNo = (b: boolean) => (b ? 'Yes' : 'No');
 	const tol = (v: number | null) => (v === null ? 'off' : String(v));
+	const warmText = (v: number | null) => (v === null ? 'all' : String(v));
 	const attemptsCustom = $derived(own.attemptVerdicts !== undefined);
 	const attempts = $derived(own.attemptVerdicts ?? inherited.attemptVerdicts);
 	const disabled = $derived(new Set(own.disabledLanguages ?? []));
@@ -282,7 +283,37 @@
 					value={own.pools?.box ?? ''}
 				/>
 			</label>
+			<label class="field">
+				<span>Submission judges kept warm</span>
+				<input
+					name="warm.judge"
+					placeholder={warmText(inherited.warm.judge)}
+					value={own.warm?.judge === undefined ? '' : warmText(own.warm.judge)}
+				/>
+			</label>
+			<label class="field">
+				<span>Sample run judges kept warm</span>
+				<input
+					name="warm.box"
+					placeholder={warmText(inherited.warm.box)}
+					value={own.warm?.box === undefined ? '' : warmText(own.warm.box)}
+				/>
+			</label>
+			<label class="field">
+				<span>Start warming, minutes before</span>
+				<input
+					name="warm.leadMinutes"
+					inputmode="numeric"
+					placeholder={String(inherited.warm.leadMinutes)}
+					value={own.warm?.leadMinutes ?? ''}
+				/>
+			</label>
 		</div>
+		<p class="dim">
+			Warm judges keep running while idle, from the warming time until the contest ends, so the
+			first submissions don't wait for a judge to start. Write "all" to keep the whole pool warm.
+			Contests without a start time start judges when work comes in.
+		</p>
 	</fieldset>
 
 	<fieldset>

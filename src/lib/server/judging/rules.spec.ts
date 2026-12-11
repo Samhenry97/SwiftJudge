@@ -4,6 +4,8 @@ import {
 	decidePublish,
 	parseSlotName,
 	poolsFor,
+	practicePools,
+	warmFor,
 	publishAfterRejudge,
 	rateLimitWait,
 	shouldWarm,
@@ -39,6 +41,21 @@ describe('pools and slots', () => {
 	it('clamps pool sizes to the hard maximum', () => {
 		expect(poolsFor({ pools: { judge: 500, box: -3 } })).toEqual({ judge: 32, box: 0 });
 	});
+	it('keeps the whole pool warm unless told fewer', () => {
+		const pools = { judge: 4, box: 2 };
+		expect(warmFor({ warm: { judge: null, box: null, leadMinutes: 5 } }, pools)).toEqual(pools);
+		expect(warmFor({ warm: { judge: 9, box: 1, leadMinutes: 5 } }, pools)).toEqual({
+			judge: 4,
+			box: 1
+		});
+	});
+	it('sizes practice from the site settings', () => {
+		expect(practicePools({ box: 3, warm: 5 })).toEqual({
+			pools: { judge: 0, box: 3 },
+			warm: { judge: 0, box: 3 }
+		});
+		expect(practicePools({ box: 50, warm: 0 }).pools.box).toBe(8);
+	});
 	it('round-trips slot names and rejects others', () => {
 		expect(parseSlotName(slotName('01ABC', 'box', 3))).toEqual({
 			room: '01ABC',
@@ -51,15 +68,16 @@ describe('pools and slots', () => {
 });
 
 describe('timing', () => {
-	it('warms two minutes before the start until the end', () => {
+	it('warms from the lead time before the start until the end', () => {
 		const c = { startsAt: 10 * 60_000, durationMs: 60_000, freezeAtMs: null, pauses: [] };
-		expect(shouldWarm(c, 7 * 60_000)).toBe(false);
-		expect(shouldWarm(c, 8 * 60_000)).toBe(true);
-		expect(shouldWarm(c, 11 * 60_000)).toBe(false);
-		expect(shouldWarm({ ...c, startsAt: null }, 0)).toBe(false);
+		const lead = 2 * 60_000;
+		expect(shouldWarm(c, 7 * 60_000, lead)).toBe(false);
+		expect(shouldWarm(c, 8 * 60_000, lead)).toBe(true);
+		expect(shouldWarm(c, 11 * 60_000, lead)).toBe(false);
+		expect(shouldWarm({ ...c, startsAt: null }, 0, lead)).toBe(false);
 		// A pause keeps the pool warm and pushes the end back.
 		const paused = { ...c, pauses: [{ pausedAt: 10.5 * 60_000, resumedAt: null }] };
-		expect(shouldWarm(paused, 30 * 60_000)).toBe(true);
+		expect(shouldWarm(paused, 30 * 60_000, lead)).toBe(true);
 	});
 	it('says how long to wait under a rate limit', () => {
 		const rate = { count: 1, seconds: 30 };

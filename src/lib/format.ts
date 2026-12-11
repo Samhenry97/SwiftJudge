@@ -4,6 +4,15 @@ const dateFmt = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 
 
 export const formatTime = (ms: number) => dateFmt.format(new Date(ms));
 
+/** "under a minute", "12 min", "3 h 5 min": how long since `then`. */
+export function formatSince(then: number, now: number): string {
+	const min = Math.floor((now - then) / 60_000);
+	if (min < 1) return 'under a minute';
+	if (min < 60) return `${min} min`;
+	const h = Math.floor(min / 60);
+	return min % 60 ? `${h} h ${min % 60} min` : `${h} h`;
+}
+
 /** "Firefox on macOS" from a user agent string. */
 export function deviceName(ua: string | null): string {
 	if (!ua) return 'Unknown device';
