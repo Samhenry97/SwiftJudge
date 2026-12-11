@@ -1,17 +1,10 @@
 import { eq } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
 import { dev } from '$app/env';
-import {
-	archiveContests,
-	listArchive,
-	SORTS,
-	STATUSES,
-	type ArchiveFilters,
-	type Sort,
-	type Status
-} from '#lib/server/archive.ts';
+import { listArchive, SORTS, type ArchiveFilters, type Sort } from '#lib/server/archive.ts';
 import { accounts, PROBLEM_KINDS, tags, type ProblemKind } from '#lib/server/db/schema.ts';
 import { asc } from 'drizzle-orm';
+import { pageFrom, pager } from '#lib/server/paging.ts';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
 /** Signed-out visitors keep the tags switch in a cookie. */
@@ -44,24 +37,24 @@ export const load: PageServerLoad = async (event) => {
 		difficulty:
 			Number.isInteger(difficulty) && difficulty >= 1 && difficulty <= 5 ? difficulty : undefined,
 		kind: pick(PROBLEM_KINDS, p.get('kind')) as ProblemKind | undefined,
-		contest: p.get('contest')?.slice(0, 100) || undefined,
-		status: accountId ? (pick(STATUSES, p.get('status')) as Status | undefined) : undefined,
-		sort: (pick(SORTS, p.get('sort')) as Sort | undefined) ?? 'title'
+		hideSolved: !!accountId && p.get('unsolved') === '1',
+		sort: (pick(SORTS, p.get('sort')) as Sort | undefined) ?? 'title',
+		flip: p.get('dir') === 'flip'
 	};
 	const withTags = await showTags(event);
-	const [problems, contests, tagList] = await Promise.all([
-		listArchive(db, accountId, filters, withTags),
-		archiveContests(db),
+	const paging = pageFrom(event.url);
+	const [list, tagList] = await Promise.all([
+		listArchive(db, accountId, filters, withTags, paging),
 		withTags
 			? db.select({ slug: tags.slug, name: tags.name }).from(tags).orderBy(asc(tags.name))
 			: Promise.resolve([])
 	]);
 	return {
-		problems,
+		problems: list.rows,
+		pager: pager(event.url, paging, list.total),
 		filters,
 		showTags: withTags,
 		signedIn: !!accountId,
-		contests,
 		tags: tagList
 	};
 };

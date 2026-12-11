@@ -3,11 +3,9 @@
  * and each account's progress. Only problems a site admin published appear, at the version the
  * archive pins, and never while a contest using them is still going.
  */
-import { and, asc, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Db } from './db/index.ts';
 import {
-	contestProblems,
-	contests,
 	problemTags,
 	problemVersions,
 	problems,
@@ -16,21 +14,23 @@ import {
 	type ProblemKind
 } from './db/schema.ts';
 import { inUnfinishedContest } from './problems.ts';
+import { isVerdict, type Verdict } from '../verdicts.ts';
+import { offsetOf, type Paged, type Paging } from './paging.ts';
 
-export const SORTS = ['title', 'difficulty', 'solvers', 'newest'] as const;
+/** Columns the list sorts by. Each has its own natural direction, and `desc` flips it. */
+export const SORTS = ['title', 'difficulty', 'solvers', 'rate'] as const;
 export type Sort = (typeof SORTS)[number];
-export const STATUSES = ['solved', 'attempted', 'untried'] as const;
-export type Status = (typeof STATUSES)[number];
 
 export type ArchiveFilters = {
 	q?: string;
 	tag?: string;
 	difficulty?: number;
 	kind?: ProblemKind;
-	/** Slug of an open contest that used the problem. */
-	contest?: string;
-	status?: Status;
+	/** Leave out problems the signed-in account has solved. */
+	hideSolved?: boolean;
 	sort?: Sort;
+	/** Reverse the column's natural order. */
+	flip?: boolean;
 };
 
 export type ArchiveRow = {
@@ -40,8 +40,13 @@ export type ArchiveRow = {
 	kind: ProblemKind;
 	difficulty: number | null;
 	solvers: number;
-	/** For the signed-in account. Null when signed out. */
-	status: Status | null;
+	/** Accounts with at least one judged practice submission. */
+	tried: number;
+	/**
+	 * The signed-in account's standing: AC once solved, otherwise the verdict of their latest
+	 * judged submission. Null when signed out or not yet judged.
+	 */
+	status: Verdict | null;
 	tags: string[];
 };
 
@@ -104,22 +109,26 @@ const visible = (now: number) =>
 const solversSql = sql<number>`(select count(distinct s.account_id) from ${submissions} s
 	where s.problem_id = ${problems.id} and s.contest_id is null and s.verdict = 'AC')`;
 
-/** 2 solved, 1 tried, null not tried, for one account's practice submissions. */
-const statusSql = (accountId: string) => sql<
-	number | null
->`(select max(case when s.verdict = 'AC' then 2 else 1 end)
-	from ${submissions} s where s.problem_id = ${problems.id} and s.contest_id is null and s.account_id = ${accountId})`;
+const triedSql = sql<number>`(select count(distinct s.account_id) from ${submissions} s
+	where s.problem_id = ${problems.id} and s.contest_id is null and s.verdict is not null)`;
 
-const statusOf = (n: number | null): Status | null =>
-	n === null ? null : n === 2 ? 'solved' : 'attempted';
+/** Share of people who tried and solved it. Null when nobody has tried. */
+const rateSql = sql`(${solversSql} * 1.0 / nullif(${triedSql}, 0))`;
+
+/** AC if the account ever solved it, otherwise its latest judged practice verdict. */
+const statusSql = (accountId: string) => sql<string | null>`(select s.verdict from ${submissions} s
+	where s.problem_id = ${problems.id} and s.contest_id is null and s.account_id = ${accountId}
+		and s.verdict is not null and s.published = 1
+	order by s.verdict = 'AC' desc, s.created_at desc, s.id desc limit 1)`;
 
 export async function listArchive(
 	db: Db,
 	accountId: string | null,
 	f: ArchiveFilters,
 	withTags: boolean,
+	paging: Paging,
 	now = Date.now()
-): Promise<ArchiveRow[]> {
+): Promise<Paged<ArchiveRow>> {
 	const where: (SQL | undefined)[] = [visible(now)];
 	const fts = f.q ? ftsQuery(f.q) : null;
 	if (fts) {
@@ -133,45 +142,49 @@ export async function listArchive(
 	}
 	if (f.difficulty) where.push(eq(problems.difficulty, f.difficulty));
 	if (f.kind) where.push(eq(problemVersions.kind, f.kind));
-	if (f.contest) {
-		where.push(sql`exists (select 1 from ${contestProblems} cp join ${contests} c on c.id = cp.contest_id
-			where cp.problem_id = ${problems.id} and c.slug = ${f.contest} and c.visibility = 'open')`);
-	}
 	const status = accountId ? statusSql(accountId) : sql<null>`null`;
-	if (accountId && f.status === 'solved') where.push(sql`${status} = 2`);
-	if (accountId && f.status === 'attempted') where.push(sql`${status} = 1`);
-	if (accountId && f.status === 'untried') where.push(sql`${status} is null`);
+	if (accountId && f.hideSolved) where.push(sql`${status} is not 'AC'`);
 
+	// Easiest, most solved and highest rate come first, and blanks always sort last.
+	const dir = (up: boolean) => (up !== !!f.flip ? asc : desc);
+	const title = asc(problemVersions.title);
 	const order =
 		f.sort === 'difficulty'
-			? [sql`${problems.difficulty} is null`, asc(problems.difficulty), asc(problemVersions.title)]
+			? [sql`${problems.difficulty} is null`, dir(true)(problems.difficulty), title]
 			: f.sort === 'solvers'
-				? [desc(solversSql), asc(problemVersions.title)]
-				: f.sort === 'newest'
-					? [desc(problems.archivedAt)]
-					: [asc(problemVersions.title)];
+				? [dir(false)(solversSql), title]
+				: f.sort === 'rate'
+					? [sql`${rateSql} is null`, dir(false)(rateSql), desc(triedSql), title]
+					: [dir(true)(problemVersions.title)];
 
-	const rows = await db
-		.select({
-			id: problems.id,
-			slug: problems.slug,
-			title: problemVersions.title,
-			kind: problemVersions.kind,
-			difficulty: problems.difficulty,
-			solvers: solversSql,
-			status
-		})
-		.from(problems)
-		.innerJoin(
-			problemVersions,
-			and(
-				eq(problemVersions.problemId, problems.id),
-				eq(problemVersions.version, problems.archiveVersion)
-			)
-		)
-		.where(and(...where))
-		.orderBy(...order)
-		.limit(500);
+	const pinned = and(
+		eq(problemVersions.problemId, problems.id),
+		eq(problemVersions.version, problems.archiveVersion)
+	);
+	const [rows, [count]] = await Promise.all([
+		db
+			.select({
+				id: problems.id,
+				slug: problems.slug,
+				title: problemVersions.title,
+				kind: problemVersions.kind,
+				difficulty: problems.difficulty,
+				solvers: solversSql,
+				tried: triedSql,
+				status
+			})
+			.from(problems)
+			.innerJoin(problemVersions, pinned)
+			.where(and(...where))
+			.orderBy(...order, asc(problems.id))
+			.limit(paging.perPage)
+			.offset(offsetOf(paging)),
+		db
+			.select({ n: sql<number>`count(*)` })
+			.from(problems)
+			.innerJoin(problemVersions, pinned)
+			.where(and(...where))
+	]);
 
 	const tagMap = new Map<string, string[]>();
 	if (withTags && rows.length) {
@@ -179,26 +192,25 @@ export async function listArchive(
 			.select({ problemId: problemTags.problemId, name: tags.name })
 			.from(problemTags)
 			.innerJoin(tags, eq(tags.id, problemTags.tagId))
+			.where(
+				inArray(
+					problemTags.problemId,
+					rows.map((r) => r.id)
+				)
+			)
 			.orderBy(asc(tags.name));
 		for (const t of all) tagMap.set(t.problemId, [...(tagMap.get(t.problemId) ?? []), t.name]);
 	}
-	return rows.map((r) => ({
-		...r,
-		solvers: Number(r.solvers),
-		status: statusOf(r.status === null ? null : Number(r.status)),
-		tags: tagMap.get(r.id) ?? []
-	}));
-}
-
-/** Open contests that used an archived problem, for the source filter. Private ones never show. */
-export async function archiveContests(db: Db, now = Date.now()) {
-	return db
-		.selectDistinct({ slug: contests.slug, name: contests.name })
-		.from(contests)
-		.innerJoin(contestProblems, eq(contestProblems.contestId, contests.id))
-		.innerJoin(problems, eq(problems.id, contestProblems.problemId))
-		.where(and(eq(contests.visibility, 'open'), visible(now)))
-		.orderBy(asc(contests.name));
+	return {
+		rows: rows.map((r) => ({
+			...r,
+			solvers: Number(r.solvers),
+			tried: Number(r.tried),
+			status: isVerdict(r.status) ? r.status : null,
+			tags: tagMap.get(r.id) ?? []
+		})),
+		total: Number(count?.n ?? 0)
+	};
 }
 
 /** One archived problem by slug, with its pinned version. Null if the archive doesn't show it. */

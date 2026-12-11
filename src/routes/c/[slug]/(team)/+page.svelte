@@ -22,26 +22,59 @@
 		}
 		return out;
 	});
-	const LABEL = { solved: 'Solved', pending: 'Pending', tried: 'Tried' };
-	const KIND: Record<string, string> = { interactive: 'Interactive', testbox: 'Test box' };
+	const LABEL = { solved: 'Solved', pending: 'Judging', tried: 'Not solved yet' };
+	const KIND: Record<string, string> = {
+		standard: 'Standard',
+		interactive: 'Interactive',
+		testbox: 'Test box'
+	};
+	const showKind = $derived(data.problems.some((p) => p.kind !== 'standard'));
+	const stats = $derived(msg?.stats ?? {});
+	const percent = (s: { solved: number; tried: number } | undefined) =>
+		s?.tried ? `${Math.round((100 * s.solved) / s.tried)}%` : '';
 </script>
 
 <svelte:head><title>{data.contest.name} · SwiftJudge</title></svelte:head>
 
 {#if data.problems.length}
-	<ul class="problems">
-		{#each data.problems as p (p.id)}
-			{@const st = status.get(p.id)}
-			<li>
-				<a class="card problem" href="{base}/p/{p.letter}">
-					<span class="letter" style:--balloon={p.color ?? 'var(--line)'}>{p.letter}</span>
-					<span class="title">{p.title}</span>
-					{#if KIND[p.kind]}<span class="tag">{KIND[p.kind]}</span>{/if}
-					{#if st}<span class="status {st}">{LABEL[st]}</span>{/if}
-				</a>
-			</li>
-		{/each}
-	</ul>
+	<div class="table-wrap">
+		<table class="table">
+			<thead>
+				<tr>
+					<th>Problem</th>
+					{#if showKind}<th>Kind</th>{/if}
+					<th class="num">Solves</th>
+					<th class="num">Success</th>
+					{#if data.team}<th class="you"><span class="sr-only">Your result</span></th>{/if}
+				</tr>
+			</thead>
+			<tbody>
+				{#each data.problems as p (p.id)}
+					{@const st = status.get(p.id)}
+					{@const s = stats[p.id]}
+					<tr>
+						<td>
+							<a class="problem" href="{base}/p/{p.letter}">
+								<span class="letter" style:--balloon={p.color ?? 'var(--line)'}>{p.letter}</span>
+								<span class="title">{p.title}</span>
+							</a>
+						</td>
+						{#if showKind}<td>{KIND[p.kind]}</td>{/if}
+						<td class="num">{s?.solved ?? 0}</td>
+						<td
+							class="num"
+							title={s?.tried ? `${s.solved} of ${s.tried} teams who tried solved it` : undefined}
+						>
+							{percent(s)}
+						</td>
+						{#if data.team}<td class="you">
+								{#if st}{@render icon(st)}{/if}
+							</td>{/if}
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 {:else if data.team && clock?.phase === 'before'}
 	<section class="countdown">
 		<p class="dim">The contest starts in</p>
@@ -78,17 +111,21 @@
 	</p>
 {/if}
 
+{#snippet icon(st: 'solved' | 'pending' | 'tried')}
+	<svg class="status {st}" viewBox="0 0 16 16" role="img" aria-label={LABEL[st]}>
+		<title>{LABEL[st]}</title>
+		<circle cx="8" cy="8" r="6.5" />
+		{#if st === 'solved'}<path d="M5 8.2l2 2 4-4.2" />
+		{:else if st === 'pending'}<path d="M8 4.8V8l2 1.3" />
+		{:else}<path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" />{/if}
+	</svg>
+{/snippet}
+
 <style>
-	.problems {
-		list-style: none;
-		padding: 0;
-		display: grid;
-		gap: 0.6rem;
-	}
 	.problem {
-		display: flex;
+		display: inline-flex;
 		align-items: center;
-		gap: 0.9rem;
+		gap: 0.75rem;
 		color: var(--text);
 		text-decoration: none;
 	}
@@ -108,12 +145,20 @@
 	}
 	.title {
 		font-weight: 600;
-		flex: 1;
+	}
+	.you {
+		width: 2.5rem;
+		text-align: center;
 	}
 	.status {
-		font-family: var(--font-mono);
-		font-weight: 700;
-		font-size: 0.85rem;
+		width: 1.25rem;
+		height: 1.25rem;
+		vertical-align: middle;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.7;
+		stroke-linecap: round;
+		stroke-linejoin: round;
 	}
 	.solved {
 		color: var(--verdict-accepted);

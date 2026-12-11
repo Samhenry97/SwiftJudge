@@ -1,16 +1,60 @@
 <script lang="ts">
-	import { ROLE_NAMES, formatTime } from '#lib/format.ts';
+	import Pager from '#lib/components/Pager.svelte';
+	import { ROLE_NAMES } from '#lib/format.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	/** Running, upcoming, permanent or finished. Pauses can push the end back a little. */
-	function when(c: { state: string; startsAt: number | null; durationMs: number | null }) {
+	type Row = (typeof data.contests)[number];
+
+	const day = new Intl.DateTimeFormat('en', { dateStyle: 'medium' });
+	const dayTime = new Intl.DateTimeFormat('en', {
+		month: 'short',
+		day: 'numeric',
+		hour: 'numeric',
+		minute: '2-digit'
+	});
+	const time = new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' });
+	const sameDay = (a: number, b: number) =>
+		new Date(a).toDateString() === new Date(b).toDateString();
+
+	function status(c: Row) {
 		if (c.state === 'closed') return 'Closed';
-		if (c.startsAt === null) return 'Always open';
-		if (c.startsAt > data.now) return `Starts ${formatTime(c.startsAt)}`;
-		if (c.durationMs !== null && c.startsAt + c.durationMs < data.now) return 'Finished';
-		return 'Running';
+		return {
+			permanent: 'Always open',
+			before: 'Upcoming',
+			running: 'Running',
+			paused: 'Paused',
+			over: 'Finished'
+		}[c.phase];
+	}
+
+	/** "5h" or "2h 30m". */
+	function length(ms: number) {
+		const m = Math.round(ms / 60_000);
+		const h = Math.floor(m / 60);
+		return [h && `${h}h`, m % 60 && `${m % 60}m`].filter(Boolean).join(' ');
+	}
+
+	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+	function details(c: Row) {
+		const out: string[] = [];
+		if (c.problems !== null) out.push(plural(c.problems, 'problem'));
+		out.push(`${c.joinedCount} joined`);
+		if (c.divisions) out.push(c.divisions);
+		if (c.startsAt !== null) {
+			if (c.state !== 'closed' && c.phase === 'before') {
+				out.push(`Starts ${dayTime.format(c.startsAt)}`);
+				if (c.durationMs !== null) out.push(length(c.durationMs));
+			} else if (c.state !== 'closed' && c.phase === 'running' && c.endsAt !== null) {
+				const at = sameDay(c.endsAt, data.now) ? time : dayTime;
+				out.push(`Ends ${at.format(c.endsAt)}`);
+			} else {
+				out.push(day.format(c.startsAt));
+			}
+		}
+		return out.join(' · ');
 	}
 </script>
 
@@ -29,31 +73,29 @@
 		</section>
 	{/if}
 
-	{#if data.mine.length}
-		<h2>Your contests</h2>
-		<ul class="contests">
-			{#each data.mine as c (c.id)}
-				<li class="card">
-					<a href="/c/{c.slug}">{c.name}</a>
+	<h2>Contests</h2>
+	{#if data.contests.length}
+		<ul class="contests card">
+			{#each data.contests as c (c.id)}
+				<li>
+					<div class="main">
+						<a href="/c/{c.slug}">{c.name}</a>
+						<span class="dim details">{details(c)}</span>
+					</div>
 					<span class="row tags">
-						<span class="tag dim">{when(c)}</span>
-						<span class="tag">{ROLE_NAMES[c.role as keyof typeof ROLE_NAMES]}</span>
+						{#if c.role}
+							<span class="tag mine">{ROLE_NAMES[c.role]}</span>
+						{:else if c.joined}
+							<span class="tag mine">Joined</span>
+						{/if}
+						<span class="tag dim" class:live={c.state !== 'closed' && c.phase === 'running'}>
+							{status(c)}
+						</span>
 					</span>
 				</li>
 			{/each}
 		</ul>
-	{/if}
-
-	<h2>Open contests</h2>
-	{#if data.open.length}
-		<ul class="contests">
-			{#each data.open as c (c.id)}
-				<li class="card">
-					<a href="/c/{c.slug}">{c.name}</a>
-					<span class="tag dim">{when(c)}</span>
-				</li>
-			{/each}
-		</ul>
+		<Pager info={data.pager} label="Contest pages" />
 	{:else}
 		<p class="dim">No open contests right now.</p>
 	{/if}
@@ -74,25 +116,43 @@
 	.contests {
 		list-style: none;
 		padding: 0;
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
-		gap: 1rem;
+		margin: 0 0 1rem;
 	}
 	.contests li {
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
 		gap: 1rem;
+		padding: 0.9rem 1.25rem;
 	}
-	.tags {
-		gap: 0.3rem;
-		flex-wrap: wrap;
-		justify-content: flex-end;
+	.contests li + li {
+		border-top: 1px solid var(--line);
+	}
+	.main {
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+		min-width: 0;
 	}
 	.contests a {
 		font-weight: 700;
 		font-family: var(--font-display);
 		font-size: 1.1rem;
 		color: var(--text);
+	}
+	.details {
+		font-size: 0.9rem;
+	}
+	.tags {
+		gap: 0.3rem;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		flex-shrink: 0;
+	}
+	.mine {
+		color: var(--accent);
+	}
+	.live {
+		color: var(--sky);
 	}
 </style>

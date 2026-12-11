@@ -55,6 +55,8 @@
 		const saved = localStorage.getItem('sj:lang');
 		language = languages.some((l) => l.id === saved) ? saved! : (languages[0]?.id ?? '');
 		source = localStorage.getItem(codeKey(language)) ?? '';
+		// Start with the first sample in the box, so Run works right away.
+		if (!input) input = samples.find((s) => s.input !== null)?.input ?? '';
 	});
 
 	// Save as you type, so a reload or a switch of language doesn't lose work.
@@ -159,6 +161,8 @@
 					<button
 						type="button"
 						class="btn small"
+						class:picked={s.input !== null && input === s.input}
+						aria-pressed={s.input !== null && input === s.input}
 						disabled={s.input === null}
 						onclick={() => (input = s.input ?? '')}
 					>
@@ -207,12 +211,9 @@
 	</section>
 
 	<section class="send">
-		<div class="row actions">
-			<button class="btn primary big" disabled={!!busy || !source.trim()}>
-				{busy === 'submit' ? 'Submitting...' : 'Submit'}
-			</button>
-			<span class="dim small">Your code runs on every test, including hidden ones.</span>
-		</div>
+		<button class="btn primary big" disabled={!!busy || !source.trim()}>
+			{busy === 'submit' ? 'Submitting...' : 'Submit'}
+		</button>
 		{@render result?.()}
 	</section>
 </form>
@@ -257,11 +258,13 @@
 		padding-top: 1.25rem;
 		border-top: var(--outline-w) dashed var(--line);
 	}
-	.send .actions {
-		margin-top: 0;
+	.picked {
+		background: var(--accent-fill);
+		color: var(--on-accent);
 	}
 	.big {
-		padding: 0.6rem 1.6rem;
+		width: 100%;
+		padding: 0.7rem 1.6rem;
 		font-size: 1.05rem;
 	}
 	textarea {

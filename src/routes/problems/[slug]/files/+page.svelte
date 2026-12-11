@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import DropZone from '#lib/components/DropZone.svelte';
 	import { fileUrl } from '#lib/problem-urls.ts';
 	import type { PageProps } from './$types';
 
@@ -82,10 +83,10 @@
 	use:enhance={upload}
 >
 	<div class="row">
-		<label class="field">
+		<div class="field grow">
 			<span>Files</span>
-			<input type="file" name="files" multiple required />
-		</label>
+			<DropZone name="files" label="Drop files here" multiple required />
+		</div>
 		<label class="field">
 			<span>Kind</span>
 			<select name="kind">
@@ -122,20 +123,20 @@
 	>
 		<input type="hidden" name="role" value={p.role} />
 		<div class="row">
-			<label class="field">
+			<div class="field grow">
 				<span>Source file</span>
-				<input type="file" name="source" required />
-			</label>
+				<DropZone name="source" label="Drop the source file" required />
+			</div>
 			<label class="field">
 				<span>Language</span>
 				<select name="languageId" value={p.ref?.languageId ?? 'cpp'}>
 					{#each data.languages as l (l.id)}<option value={l.id}>{l.name}</option>{/each}
 				</select>
 			</label>
-			<label class="field">
+			<div class="field grow">
 				<span>Other files it needs</span>
-				<input type="file" name="extra" multiple />
-			</label>
+				<DropZone name="extra" label="Drop any headers or data" multiple />
+			</div>
 		</div>
 		<button class="btn" disabled={busy}>{p.ref ? 'Replace' : 'Upload'}</button>
 	</form>
@@ -149,6 +150,9 @@
 		flex-wrap: wrap;
 		gap: 1rem;
 		align-items: end;
+	}
+	.grow {
+		flex: 1 1 16rem;
 	}
 	h2 {
 		margin-top: 1.5rem;

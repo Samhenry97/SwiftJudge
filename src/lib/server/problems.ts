@@ -16,6 +16,7 @@ import {
 	eq,
 	getTableColumns,
 	inArray,
+	notInArray,
 	or,
 	sql,
 	type SQLWrapper,
@@ -23,6 +24,7 @@ import {
 } from 'drizzle-orm';
 import type { BatchItem } from 'drizzle-orm/batch';
 import type { Db } from './db/index.ts';
+import { offsetOf, type Paged, type Paging } from './paging.ts';
 import {
 	contestProblems,
 	contestStaff,
@@ -247,22 +249,26 @@ export type LibraryRow = {
 
 /**
  * Problems the viewer can find: shared and archived ones for contest admins, plus problems from
- * contests they edit. Site admins see everything.
+ * contests they edit. Site admins see everything. One page at a time, by title.
  */
-/** With `forAdding`, only problems the viewer may add to a contest (see `canAdd`). */
 export async function listLibrary(
 	db: Db,
 	viewer: Viewer | null,
-	q = '',
-	forAdding = false
-): Promise<LibraryRow[]> {
+	opts: {
+		q?: string;
+		paging: Paging;
+		/** Only problems the viewer may add to this contest (see `canAdd`), minus its own. */
+		addingTo?: string;
+	}
+): Promise<Paged<LibraryRow>> {
+	const forAdding = !!opts.addingTo;
 	const siteAdmin = isSiteAdmin(viewer);
 	const roles = await editorContests(db, viewer);
 	const contestIds = [...roles]
 		.filter(([, role]) => !forAdding || role === 'contest_admin')
 		.map(([id]) => id);
 	const adminSomewhere = [...roles.values()].includes('contest_admin');
-	if (!siteAdmin && !contestIds.length) return [];
+	if (!siteAdmin && !contestIds.length) return { rows: [], total: 0 };
 
 	const mine = contestIds.length
 		? db
@@ -276,39 +282,53 @@ export async function listLibrary(
 				adminSomewhere ? inArray(problems.visibility, ['shared', 'archive']) : undefined,
 				mine ? inArray(problems.id, mine) : undefined
 			);
-	const term = q.trim().toLowerCase();
-	const rows = await db
-		.select({
-			id: problems.id,
-			slug: problems.slug,
-			title: problemVersions.title,
-			visibility: problems.visibility,
-			kind: problemVersions.kind,
-			difficulty: problems.difficulty,
-			currentVersion: problems.currentVersion
-		})
-		.from(problems)
-		.innerJoin(
-			problemVersions,
-			and(
-				eq(problemVersions.problemId, problems.id),
-				eq(problemVersions.version, problems.currentVersion)
-			)
-		)
-		.where(
-			and(
-				visible,
-				term
-					? or(
-							sql`lower(${problemVersions.title}) like ${'%' + term + '%'}`,
-							sql`${problems.slug} like ${'%' + term + '%'}`
-						)
-					: undefined
-			)
-		)
-		.orderBy(asc(problemVersions.title))
-		.limit(500);
-	return rows;
+	const term = (opts.q ?? '').trim().toLowerCase();
+	const where = and(
+		visible,
+		term
+			? or(
+					sql`lower(${problemVersions.title}) like ${'%' + term + '%'}`,
+					sql`${problems.slug} like ${'%' + term + '%'}`
+				)
+			: undefined,
+		opts.addingTo
+			? notInArray(
+					problems.id,
+					db
+						.select({ id: contestProblems.problemId })
+						.from(contestProblems)
+						.where(eq(contestProblems.contestId, opts.addingTo))
+				)
+			: undefined
+	);
+	const current = and(
+		eq(problemVersions.problemId, problems.id),
+		eq(problemVersions.version, problems.currentVersion)
+	);
+	const [rows, [count]] = await Promise.all([
+		db
+			.select({
+				id: problems.id,
+				slug: problems.slug,
+				title: problemVersions.title,
+				visibility: problems.visibility,
+				kind: problemVersions.kind,
+				difficulty: problems.difficulty,
+				currentVersion: problems.currentVersion
+			})
+			.from(problems)
+			.innerJoin(problemVersions, current)
+			.where(where)
+			.orderBy(asc(problemVersions.title), asc(problems.id))
+			.limit(opts.paging.perPage)
+			.offset(offsetOf(opts.paging)),
+		db
+			.select({ n: sql<number>`count(*)` })
+			.from(problems)
+			.innerJoin(problemVersions, current)
+			.where(where)
+	]);
+	return { rows, total: Number(count?.n ?? 0) };
 }
 
 // ---------------------------------------------------------------------------------------------

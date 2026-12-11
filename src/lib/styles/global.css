@@ -158,35 +158,12 @@ pre,
 :root:has(.solve-layout) {
 	--content: 112rem;
 }
-.solve-layout {
-	display: grid;
-	grid-template-columns: minmax(22rem, 40rem) minmax(0, 1fr);
-	gap: 2.5rem;
-	align-items: start;
-}
-/* The editor side stays in view while you scroll the statement. */
-.solve-layout > .work {
-	position: sticky;
-	top: 1rem;
-	max-height: calc(100dvh - 2rem);
-	overflow-y: auto;
-	/* Room for outlines' offset shadows, which the scroll box would clip. */
-	padding: 0 6px 6px 0;
-	scrollbar-width: thin;
-}
-@media (max-width: 60rem) {
-	.solve-layout {
-		grid-template-columns: minmax(0, 1fr);
-	}
-	.solve-layout > .work {
-		position: static;
-		max-height: none;
-		overflow: visible;
-	}
-}
-
 .narrow {
 	max-width: 26rem;
+}
+/* Long text keeps the page's left edge but stops at a readable line length. */
+.prose > * {
+	max-width: 44rem;
 }
 
 .dim {
@@ -358,6 +335,43 @@ textarea::placeholder {
 }
 .table-wrap {
 	overflow-x: auto;
+}
+
+/*
+ * Page tabs. The current tab is raised onto the surface colour with an accent bar along its
+ * top, because the ink outline alone barely shows against the dark background.
+ */
+.tabs {
+	display: flex;
+	gap: 0.25rem;
+	border-bottom: var(--outline);
+	margin: 1rem 0 1.5rem;
+	overflow-x: auto;
+	/* The current tab overlaps the line by its outline, which would show a scrollbar. */
+	scrollbar-width: none;
+}
+.tabs a {
+	padding: 0.5rem 0.9rem;
+	color: var(--text-dim);
+	text-decoration: none;
+	font-weight: 600;
+	border: var(--outline);
+	border-bottom: 0;
+	border-color: transparent;
+	border-radius: var(--radius) var(--radius) 0 0;
+	margin-bottom: calc(-1 * var(--outline-w));
+	white-space: nowrap;
+}
+.tabs a:hover {
+	color: var(--text);
+	background: var(--surface-sunk);
+}
+.tabs a[aria-current='page'] {
+	color: var(--text);
+	background: var(--surface);
+	border-color: var(--ink);
+	border-bottom: var(--outline-w) solid var(--surface);
+	box-shadow: inset 0 3px 0 var(--accent);
 }
 
 /* Small labels: roles, states, verdicts */

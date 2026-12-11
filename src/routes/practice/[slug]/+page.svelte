@@ -3,6 +3,7 @@
 	import Statement from '#lib/components/Statement.svelte';
 	import VerdictTag from '#lib/components/VerdictTag.svelte';
 	import ProblemFacts from '#lib/components/solve/ProblemFacts.svelte';
+	import SolveSplit from '#lib/components/solve/SolveSplit.svelte';
 	import ResultCard from '#lib/components/solve/ResultCard.svelte';
 	import SampleList from '#lib/components/solve/SampleList.svelte';
 	import SolvePanel from '#lib/components/solve/SolvePanel.svelte';
@@ -32,8 +33,8 @@
 		tags={data.tags}
 	/>
 
-	<div class="solve-layout">
-		<article class="problem">
+	<SolveSplit>
+		{#snippet problem()}
 			<Statement html={data.statement} />
 			{#if data.attachments.length}
 				<h2>Attachments</h2>
@@ -50,9 +51,9 @@
 				<h2>Samples</h2>
 				<SampleList samples={data.samples} interactive={p.kind === 'interactive'} />
 			{/if}
-		</article>
+		{/snippet}
 
-		<aside class="work">
+		{#snippet work()}
 			{#if data.signedIn}
 				<SolvePanel
 					languages={data.languages}
@@ -109,8 +110,8 @@
 					</ul>
 				</section>
 			{/if}
-		</aside>
-	</div>
+		{/snippet}
+	</SolveSplit>
 </div>
 
 <style>
@@ -121,7 +122,7 @@
 	h1 {
 		margin-top: 0.25rem;
 	}
-	.problem h2,
+	:global(.problem) h2,
 	.mine h2 {
 		font-size: 1.15rem;
 	}

@@ -4,6 +4,7 @@
 	import SampleList from '#lib/components/solve/SampleList.svelte';
 	import SolvePanel from '#lib/components/solve/SolvePanel.svelte';
 	import ProblemFacts from '#lib/components/solve/ProblemFacts.svelte';
+	import SolveSplit from '#lib/components/solve/SolveSplit.svelte';
 	import ResultCard, { type LiveState } from '#lib/components/solve/ResultCard.svelte';
 	import TestBoxPanel from '#lib/components/solve/TestBoxPanel.svelte';
 	import { fileUrl } from '#lib/problem-urls.ts';
@@ -55,8 +56,8 @@
 	tags={data.tags}
 />
 
-<div class="solve-layout">
-	<article class="problem">
+<SolveSplit>
+	{#snippet problem()}
 		<Statement html={data.statement} />
 		{#if data.attachments.length}
 			<h2>Attachments</h2>
@@ -73,9 +74,9 @@
 			<h2>Samples</h2>
 			<SampleList samples={data.samples} interactive={p.kind === 'interactive'} />
 		{/if}
-	</article>
+	{/snippet}
 
-	<aside class="work">
+	{#snippet work()}
 		{#if data.isTeam}
 			<SolvePanel
 				languages={data.languages}
@@ -133,8 +134,8 @@
 				</ul>
 			</section>
 		{/if}
-	</aside>
-</div>
+	{/snippet}
+</SolveSplit>
 
 <style>
 	h1 {
@@ -154,7 +155,7 @@
 		font-size: 1.2rem;
 		flex: none;
 	}
-	.problem h2,
+	:global(.problem) h2,
 	.mine h2 {
 		font-size: 1.15rem;
 	}

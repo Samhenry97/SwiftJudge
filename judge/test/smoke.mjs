@@ -133,14 +133,7 @@ async function judge(lang, source, tests, extra = {}) {
 		keepOutputBytes: 1024,
 		...extra
 	};
-	const started = Date.now();
-	const r = await fetch(`${BASE}/judge`, {
-		method: 'POST',
-		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify(req)
-	});
-	const body = await r.json();
-	return { ...body, wall: Date.now() - started };
+	return post('/judge', req);
 }
 
 async function post(path, req) {
@@ -152,7 +145,10 @@ async function post(path, req) {
 	});
 	const text = await r.text();
 	if (!r.ok) throw new Error(`${path}: ${r.status} ${text}`);
-	return { ...JSON.parse(text), wall: Date.now() - started };
+	// /judge streams one JSON line per test, then a `done` line with the result.
+	const lines = text.trim().split('\n').map((l) => JSON.parse(l));
+	const done = lines.find((e) => e.event === 'done');
+	return { ...(done ? done.result : lines[0]), wall: Date.now() - started };
 }
 
 const sub = (lang, source) => {

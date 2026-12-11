@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { DIFFICULTY_LEVELS, DIFFICULTY_NAMES } from '#lib/difficulty.ts';
 	import { enhance } from '$app/forms';
 	import Statement from '#lib/components/Statement.svelte';
 	import type { PageProps } from './$types';
@@ -96,7 +97,9 @@
 				value={data.problem.difficulty ? String(data.problem.difficulty) : ''}
 			>
 				<option value="">Not set</option>
-				{#each [1, 2, 3, 4, 5] as d (d)}<option value={String(d)}>{d}</option>{/each}
+				{#each DIFFICULTY_LEVELS as d (d)}<option value={String(d)}>
+						{DIFFICULTY_NAMES[d]}
+					</option>{/each}
 			</select>
 		</label>
 		{#if data.tags.length}

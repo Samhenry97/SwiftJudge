@@ -9,6 +9,7 @@ export const ACTIONS = {
 	'account.admin_granted': 'Made a site admin',
 	'account.admin_removed': 'Removed as site admin',
 	'contest.created': 'Created the contest',
+	'contest.duplicated': 'Created the contest as a copy',
 	'contest.closed': 'Closed the contest',
 	'contest.reopened': 'Reopened the contest',
 	'contest.settings_changed': 'Changed contest settings',

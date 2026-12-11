@@ -24,6 +24,7 @@ import { resolveSettings, SYSTEM_DEFAULTS, type Settings } from '../settings.ts'
 import { clockState, type ClockInput } from '../clock.ts';
 import {
 	asTeamSees,
+	problemStats,
 	type Board,
 	type FeedAnnouncement,
 	type FeedClarification,
@@ -373,8 +374,9 @@ function clarificationsFor(rows: ClarificationRow[], teamId: string): FeedClarif
 /** The feed for team pages: the clock, notices, and for a team its own results. */
 export function feedFor(state: BoardState, view: View, now = Date.now()): FeedMessage {
 	const clock = clockState(state.clock, now);
-	if (view.kind === 'public') return { type: 'feed', clock, announcements: [] };
-	const msg: FeedMessage = { type: 'feed', clock, announcements: state.announcements };
+	const stats = problemStats(state.public);
+	if (view.kind === 'public') return { type: 'feed', clock, announcements: [], stats };
+	const msg: FeedMessage = { type: 'feed', clock, announcements: state.announcements, stats };
 	if (view.kind === 'staff') {
 		const open = state.clarifications.filter((c) => c.answer === null).length;
 		const answered = Math.max(0, ...state.clarifications.map((c) => c.answeredAt ?? 0));

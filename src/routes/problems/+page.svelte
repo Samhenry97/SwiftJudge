@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import AdminTabs from '#lib/components/AdminTabs.svelte';
+	import Pager from '#lib/components/Pager.svelte';
 	import ImportPackages from './ImportPackages.svelte';
 	import type { PageProps } from './$types';
 
@@ -12,7 +14,11 @@
 <svelte:head><title>Problems · SwiftJudge</title></svelte:head>
 
 <div class="wrap">
-	<h1>Problems</h1>
+	{#if data.canCreate}
+		<AdminTabs />
+	{:else}
+		<h1>Problems</h1>
+	{/if}
 
 	{#if data.canCreate}
 		<div class="cols">
@@ -72,6 +78,7 @@
 				</tbody>
 			</table>
 		</div>
+		<Pager info={data.pager} />
 	{:else}
 		<p class="dim">{data.q ? 'No problems match.' : 'No problems yet.'}</p>
 	{/if}

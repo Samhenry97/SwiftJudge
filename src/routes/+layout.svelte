@@ -43,20 +43,18 @@
 				>
 					Practice
 				</a>
-				{#if v?.kind === 'account' && v.isAdmin}
-					<a
-						href="/admin"
-						aria-current={page.url.pathname.startsWith('/admin') ? 'page' : undefined}
-					>
-						Admin
-					</a>
-				{/if}
 			{/if}
 		</nav>
 		<div class="end">
 			<ThemeToggle />
 			{#if v?.kind === 'account'}
-				<UserMenu name={v.displayName} username={v.username} avatar={v.avatar} accountLink />
+				<UserMenu
+					name={v.displayName}
+					username={v.username}
+					avatar={v.avatar}
+					accountLink
+					adminLink={v.isAdmin}
+				/>
 			{:else if v?.kind === 'login'}
 				<UserMenu
 					name={v.username}

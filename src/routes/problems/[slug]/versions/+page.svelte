@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import DropZone from '#lib/components/DropZone.svelte';
 	import { formatTime } from '#lib/format.ts';
 	import { packageUrl } from '#lib/problem-urls.ts';
 	import type { PageProps } from './$types';
@@ -149,10 +150,15 @@
 			};
 		}}
 	>
-		<label class="field">
-			<span>Package</span>
-			<input type="file" name="package" accept=".zip,application/zip" required />
-		</label>
+		<div class="field">
+			<DropZone
+				name="package"
+				label="Drop a package zip"
+				hint="Kattis or ICPC, up to 40 MB."
+				accept=".zip,application/zip"
+				required
+			/>
+		</div>
 		<button class="btn" disabled={busy}>{busy ? 'Importing...' : 'Import'}</button>
 	</form>
 </section>

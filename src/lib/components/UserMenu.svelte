@@ -8,10 +8,12 @@
 		avatar: string | null;
 		/** Site accounts get an account link. Contest logins only get sign out. */
 		accountLink: boolean;
+		/** Site admins get a link to the admin pages here, so the header looks the same for everyone. */
+		adminLink?: boolean;
 		/** A second line under the name, like the contest a login belongs to. */
 		detail?: string;
 	};
-	let { name, username, avatar, accountLink, detail }: Props = $props();
+	let { name, username, avatar, accountLink, adminLink = false, detail }: Props = $props();
 
 	let open = $state(false);
 	let root: HTMLDivElement;
@@ -56,6 +58,9 @@
 			</div>
 			{#if accountLink}
 				<a href="/account">Your account</a>
+			{/if}
+			{#if adminLink}
+				<a href="/admin">Admin</a>
 			{/if}
 			<form method="POST" action="/signout">
 				<button>Sign out</button>

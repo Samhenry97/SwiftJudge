@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import DropZone from '#lib/components/DropZone.svelte';
 	import { testUrl } from '#lib/problem-urls.ts';
 	import type { PageProps } from './$types';
 
@@ -125,17 +126,17 @@
 			<label class="field">
 				<span>Input</span>
 				<textarea name="input" rows="5"></textarea>
-				<small>
-					Or upload a file: <input type="file" name="inputFile" aria-label="Input file" />
-				</small>
 			</label>
+			<div class="or">
+				<DropZone compact name="inputFile" label="Or drop an input file" />
+			</div>
 			<label class="field">
 				<span>Answer</span>
 				<textarea name="answer" rows="5"></textarea>
-				<small>
-					Or upload a file: <input type="file" name="answerFile" aria-label="Answer file" />
-				</small>
 			</label>
+			<div class="or">
+				<DropZone compact name="answerFile" label="Or drop an answer file" />
+			</div>
 			<label class="field">
 				<span>Name</span>
 				<input name="name" maxlength="100" placeholder="Numbered for you" />
@@ -151,10 +152,9 @@
 			<span class="mono">.out</span>). Files in a folder named sample become samples.
 		</p>
 		<form method="POST" action="?/zip" enctype="multipart/form-data" use:enhance={upload}>
-			<label class="field">
-				<span>Zip file</span>
-				<input type="file" name="zip" accept=".zip,application/zip" required />
-			</label>
+			<div class="field">
+				<DropZone name="zip" label="Drop a zip of tests" accept=".zip,application/zip" required />
+			</div>
 			<label class="check">
 				<input type="checkbox" name="replace" /> Replace all current tests
 			</label>
@@ -190,6 +190,9 @@
 	}
 	.cols h2 {
 		margin-top: 0;
+	}
+	.or {
+		margin: -0.5rem 0 1rem;
 	}
 	.check {
 		display: flex;

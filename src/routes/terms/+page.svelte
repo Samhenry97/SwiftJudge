@@ -3,7 +3,7 @@
 	<meta name="description" content="The rules for using SwiftJudge." />
 </svelte:head>
 
-<div class="wrap narrow">
+<div class="wrap prose">
 	<h1>Terms</h1>
 	<p>Last updated 10 December 2026.</p>
 	<p>By using SwiftJudge, you agree to these terms.</p>

@@ -3,7 +3,7 @@
 	<meta name="description" content="What SwiftJudge collects, why, and who can see it." />
 </svelte:head>
 
-<div class="wrap narrow">
+<div class="wrap prose">
 	<h1>Privacy</h1>
 	<p>Last updated 10 December 2026.</p>
 

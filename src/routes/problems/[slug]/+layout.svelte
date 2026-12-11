@@ -49,31 +49,4 @@
 	.meta {
 		margin-top: 0;
 	}
-	.tabs {
-		display: flex;
-		gap: 0.25rem;
-		border-bottom: var(--outline);
-		margin: 1rem 0 1.5rem;
-		overflow-x: auto;
-		/* The current tab overlaps the line by its outline, which would show a scrollbar. */
-		scrollbar-width: none;
-	}
-	.tabs a {
-		padding: 0.5rem 0.9rem;
-		color: var(--text-dim);
-		text-decoration: none;
-		font-weight: 600;
-		border: var(--outline);
-		border-bottom: 0;
-		border-color: transparent;
-		border-radius: var(--radius) var(--radius) 0 0;
-		margin-bottom: -1.5px;
-		white-space: nowrap;
-	}
-	.tabs a[aria-current='page'] {
-		color: var(--text);
-		background: var(--bg);
-		border-color: var(--ink);
-		border-bottom: 1.5px solid var(--bg);
-	}
 </style>

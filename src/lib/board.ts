@@ -91,6 +91,14 @@ export type FeedClarification = {
 
 export type FeedAnnouncement = { id: string; body: string; at: number };
 
+/** How a problem is going for everyone, as the public board shows it, so the freeze holds. */
+export type ProblemStats = {
+	/** Teams that solved it. */
+	solved: number;
+	/** Teams with a solve or a rejected attempt that counts. */
+	tried: number;
+};
+
 /**
  * What the socket sends team pages, which don't show the board (PLAN.md section 8). Much smaller
  * than a board message, so 300 teams with the problem page open cost little.
@@ -99,6 +107,8 @@ export type FeedMessage = {
 	type: 'feed';
 	clock: ClockState;
 	announcements: FeedAnnouncement[];
+	/** By problem ID. Problems nobody has tried are left out. */
+	stats: Record<string, ProblemStats>;
 	team?: {
 		id: string;
 		/** This team's extension (section 10), which moves only its own end. */
@@ -120,6 +130,20 @@ export function asTeamSees<S extends { state: FeedSubmission['state']; verdict: 
 	const { published, ...rest } = s;
 	if (s.state !== 'done') return { ...rest, verdict: null };
 	return published ? rest : { ...rest, state: 'judging', verdict: null };
+}
+
+/** Solves and tries for each problem on a board. */
+export function problemStats(board: Board): Record<string, ProblemStats> {
+	const out: Record<string, ProblemStats> = {};
+	for (const row of board.rows) {
+		for (const [id, cell] of Object.entries(row.cells)) {
+			if (!cell.solved && !cell.attempts) continue;
+			const s = (out[id] ??= { solved: 0, tried: 0 });
+			s.tried++;
+			if (cell.solved) s.solved++;
+		}
+	}
+	return out;
 }
 
 /** Rows for one division, with that division's ranks. Null shows everyone. */

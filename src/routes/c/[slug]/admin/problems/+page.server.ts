@@ -17,6 +17,7 @@ import { MAX_PACKAGE_BYTES, parsePackage } from '#lib/server/packages.ts';
 import { extensionMap, listLanguages } from '#lib/server/languages.ts';
 import { activityRow } from '#lib/server/activity.ts';
 import { field } from '#lib/server/forms.ts';
+import { pageFrom, pager } from '#lib/server/paging.ts';
 import { env } from 'cloudflare:workers';
 import { boardChanged } from '#lib/server/live-views.ts';
 import type { Actions, PageServerLoad } from './$types';
@@ -24,16 +25,17 @@ import type { Actions, PageServerLoad } from './$types';
 export const load: PageServerLoad = async (event) => {
 	const { contest } = await loadContest(event, event.params.slug, 'manage');
 	const db = event.locals.db;
+	const q = event.url.searchParams.get('q')?.slice(0, 100) ?? '';
+	const paging = pageFrom(event.url, 'page', 20);
 	const [list, library, divs] = await Promise.all([
 		contestProblemList(db, contest.id),
-		listLibrary(db, event.locals.viewer, '', true),
+		listLibrary(db, event.locals.viewer, { q, paging, addingTo: contest.id }),
 		db
 			.select({ id: divisions.id, name: divisions.name })
 			.from(divisions)
 			.where(eq(divisions.contestId, contest.id))
 			.orderBy(asc(divisions.name))
 	]);
-	const inContest = new Set(list.map((p) => p.problemId));
 	return {
 		problems: list.map((p) => ({
 			problemId: p.problemId,
@@ -45,7 +47,9 @@ export const load: PageServerLoad = async (event) => {
 			currentVersion: p.currentVersion,
 			divisions: p.divisions
 		})),
-		library: library.filter((p) => !inContest.has(p.id)),
+		library: library.rows,
+		libraryPager: pager(event.url, paging, library.total),
+		q,
 		divisions: divs,
 		colors: BALLOON_COLORS
 	};

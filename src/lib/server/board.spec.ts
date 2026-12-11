@@ -120,7 +120,40 @@ describe('feedFor', () => {
 	});
 	it('gives the audience only the clock', () => {
 		const msg = feedFor(state(), { kind: 'public', divisionId: null, feed: true }, 10);
-		expect(msg).toEqual({ type: 'feed', clock: msg.clock, announcements: [] });
+		expect(msg).toEqual({ type: 'feed', clock: msg.clock, announcements: [], stats: {} });
+	});
+	it('counts solves and tries from the public board, so the freeze holds', () => {
+		const cell = (solved: boolean, attempts: number, pending = 0) => ({
+			solved,
+			attempts,
+			pending,
+			minutes: null,
+			first: false,
+			firstInDivision: false
+		});
+		const row = (teamId: string, cells: Record<string, ReturnType<typeof cell>>) => ({
+			teamId,
+			name: teamId,
+			affiliation: null,
+			divisionId: null,
+			rank: 1,
+			divisionRank: 1,
+			solved: 0,
+			score: 0,
+			penalty: 0,
+			cells
+		});
+		const s = state();
+		s.public = {
+			...s.public,
+			rows: [
+				row('a', { p1: cell(true, 2), p2: cell(false, 1) }),
+				row('b', { p1: cell(false, 3), p2: cell(false, 0, 1) })
+			]
+		};
+		s.judge = { ...s.public, rows: [row('b', { p2: cell(true, 0) })] };
+		const msg = feedFor(s, { kind: 'team', teamId: 'a', feed: true }, 10);
+		expect(msg.stats).toEqual({ p1: { solved: 1, tried: 2 }, p2: { solved: 0, tried: 1 } });
 	});
 	it('gives staff a count that changes when a question is answered', () => {
 		const s = state();

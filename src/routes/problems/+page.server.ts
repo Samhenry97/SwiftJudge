@@ -4,6 +4,7 @@ import { createProblem, emptyProblem, storePackage } from '#lib/server/problems-
 import { MAX_PACKAGE_BYTES, parsePackage } from '#lib/server/packages.ts';
 import { extensionMap, listLanguages } from '#lib/server/languages.ts';
 import { field } from '#lib/server/forms.ts';
+import { pageFrom, pager } from '#lib/server/paging.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async (event) => {
@@ -15,7 +16,9 @@ export const load: PageServerLoad = async (event) => {
 		error(403, 'The problem library is for contest staff.');
 	}
 	const q = event.url.searchParams.get('q')?.slice(0, 100) ?? '';
-	return { problems: await listLibrary(db, viewer, q), q, canCreate: siteAdmin };
+	const paging = pageFrom(event.url);
+	const { rows, total } = await listLibrary(db, viewer, { q, paging });
+	return { problems: rows, pager: pager(event.url, paging, total), q, canCreate: siteAdmin };
 };
 
 export const actions: Actions = {

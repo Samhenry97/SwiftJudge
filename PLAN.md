@@ -69,6 +69,14 @@ One team login works on several devices at once, for teams whose members are in 
 - **Private contests:** admins add teams one at a time or by CSV import, then print the login sheets. There's no self sign-up.
 - **Staff:** contest admins add staff by email (they get the role when they sign in with a matching site account) or generate contest logins for them.
 
+### Copying a contest
+
+A contest's kind is fixed when it's created. To let anyone submit to a private contest's problems afterwards, a site admin copies it as an open contest from its Manage page, rather than opening the original and mixing strangers into its results. Copies also cover running the same contest again with new teams.
+
+- **What comes along:** settings, length, freeze, divisions (with new audience links) and the problem list with its letters, colours and pinned versions. Problems belong to the site, so nothing is duplicated, and the shared version locks because a second contest uses it.
+- **What stays:** teams, logins, staff, submissions, clarifications, announcements and pauses. The copy has no start time, so an open copy runs for good until someone schedules it on the Clock page.
+- **No early leaks:** an open copy is refused until the original's problems are already public, which means it's over or closed, or it's an open contest whose problems are out. A private copy can be made any time.
+
 ### Sessions and security
 
 - Google and GitHub sign-in use OAuth with PKCE. An account can link both, and add a password.
@@ -272,7 +280,7 @@ Tags can give away the solution, so each contest has a **show tags to teams** se
 
 A public problem list where anyone with a site account can solve problems outside any contest.
 
-- **Search and filters:** search titles and statement text (D1 full-text search), filter by tag, difficulty, kind and source contest, and filter by solved, attempted or not tried. Sort by title, difficulty, number of solvers or newest.
+- **Search and filters:** search titles and statement text (D1 full-text search), filter by tag (a dropdown you can type into), difficulty and kind, and a "Hide solved" switch. There's no contest filter, since each contest's page lists its own problems. Click a column heading to sort by title, difficulty, solvers or success rate, and click it again to reverse it. Success rate is the share of people with a judged practice submission who solved it.
 - **Tags in the archive** are hidden behind a "Show tags" switch that each user can turn on, so nobody gets spoiled by accident. It's saved on the account (`accounts.show_tags`), or in a cookie for visitors who aren't signed in.
 - **Anyone can browse** the list and statements. Running and submitting need a site account, and contest logins can't use practice.
 - **What appears:** only problems an admin has published to the archive. Each archived problem pins a version, like a contest does. A problem used in a contest that hasn't ended stays out of the archive until the contest is over, even if it's published, so nothing leaks early.
@@ -306,7 +314,8 @@ A public problem list where anyone with a site account can solve problems outsid
 
 ## 8. Team experience
 
-- **Problem page:** statement, samples, limits, language versions, and a code editor with an upload option. It uses nearly the whole screen width, with the statement on the left and the editor on the right, which stays in view while you scroll. The limits carry labels ("Time limit 2 s"). Try it comes before Submit.
+- **Problem page:** statement, samples, limits, language versions, and a code editor with an upload option. It uses nearly the whole screen width, with the statement on the left and the editor on the right, split by a divider you can drag (saved in the browser's localStorage). The limits carry icons and labels. Try it comes before Submit, with the first sample already in the input box.
+- **Difficulty** is stored as 1 to 5 and shown as a name with a five-bar meter: Warm-up, Easy, Medium, Hard, Expert (`src/lib/difficulty.ts`).
 - **Sample runs:** one input box with buttons above it, one per sample, plus a "Run all samples" button.
   - A sample button fills the box. Teams can run it as is or edit it first.
   - If the input still matches a sample, the result shows the expected output with a diff.
@@ -326,7 +335,7 @@ A public problem list where anyone with a site account can solve problems outsid
 - **Joining open contests:** a signed-in site account clicks "Join" on the contest page and becomes a team of one under its display name, picking a division if the contest has any.
 - **Countdown:** before the start, teams see a countdown and no problems.
 - **After the end:** teams can keep submitting and get verdicts, but nothing changes the board. A banner says the contest is over and that new submissions don't count, and those submissions are marked "after contest" everywhere they appear.
-- **Contest list:** signed-in site accounts see open contests (running, upcoming, permanent, finished) and any contests they're staff on. Private contests never appear in public lists.
+- **Contest list:** the home page has one list of open contests plus, for a signed-in account, any contest it's staff on or has joined. Running contests come first, then upcoming ones by start, then permanent ones, then finished and closed ones. Each row shows "Joined" or the staff role, and a line with the problem count (hidden from non-staff before the start, since it says how many problems are coming), team count, divisions and the start or end time. Private contests never appear in public lists.
 - **Practice:** the problem archive (section 6.2) sits next to the contest list in the main navigation.
 
 ## 9. Scoreboard
@@ -536,6 +545,7 @@ What it got wrong, and what we do instead:
 - Team logins are shared by the team and work on several devices.
 - Code editor: CodeMirror 6, loaded only on pages that need it. Code you type is kept in the browser's local storage per problem and language.
 - Dev runs Durable Objects: `pnpm dev` starts a second `wrangler dev` for the DO classes on port 8788, which Vite's platform proxy binds to by `script_name`. Containers don't run under `wrangler dev`, so in dev `JudgeSlot` talks to the judge image in local Docker (`sj-judge-dev`, port 18080) through `JUDGE_AGENT_URL`, with one judge. `LOCAL=1 pnpm dev` uses local D1, R2 and email instead of the live ones, and `scripts/seed-local.mjs` fills them with a few practice problems.
+- Lists of problems, contests and accounts use numbered pages (`#lib/server/paging.ts` and `Pager.svelte`): 50 rows, with the page in the URL, so filters and sorting carry over. Submission lists and activity logs keep their "Older" links, since you read those from the newest down.
 - Judge agent: Go.
 - Languages: open-contest's seven plus Kotlin.
 - SvelteKit 3 with `@sveltejs/adapter-cloudflare` 8, which keeps `wrangler.jsonc` and remote bindings in dev. Adapter 10 moves to `cloudflare.config.ts` and release-candidate Cloudflare packages, so it waits until those settle. Imports use `#lib/...` with file extensions.

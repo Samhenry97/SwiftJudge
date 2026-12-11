@@ -157,8 +157,11 @@
 					? 'Checking results'
 					: 'Running tests'
 	);
-	const busy = $derived(stage === 'queued' || !progress || progress.phase === 'compiling');
 	const shown = $derived(settled && final ? final : null);
+	// Waiting or compiling, with no amount to show yet. Never once the verdict shows.
+	const busy = $derived(
+		!shown && (stage === 'queued' || !progress || progress.phase === 'compiling')
+	);
 
 	const COLORS: Record<Verdict, string> = {
 		AC: 'var(--verdict-accepted)',

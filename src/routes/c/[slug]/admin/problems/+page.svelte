@@ -1,9 +1,12 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import DropZone from '#lib/components/DropZone.svelte';
+	import Pager from '#lib/components/Pager.svelte';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
 	let busy = $state(false);
+	const KIND = { standard: 'Standard', interactive: 'Interactive', testbox: 'Test box' };
 	const keep =
 		() =>
 		async ({ update }: { update: (o?: { reset?: boolean }) => Promise<void> }) =>
@@ -79,25 +82,40 @@
 	<p class="dim">No problems yet.</p>
 {/if}
 
+<section class="card library" id="library">
+	<h2>Add from the library</h2>
+	<form method="GET" class="row search" action="#library">
+		<input name="q" value={data.q} placeholder="Search titles" aria-label="Search titles" />
+		<button class="btn">Search</button>
+	</form>
+	{#if data.library.length}
+		<div class="table-wrap">
+			<table class="table">
+				<thead><tr><th>Title</th><th>Address</th><th>Kind</th><th></th></tr></thead>
+				<tbody>
+					{#each data.library as l (l.id)}
+						<tr>
+							<td><a href="/problems/{l.slug}">{l.title}</a></td>
+							<td class="mono">{l.slug}</td>
+							<td>{KIND[l.kind]}</td>
+							<td class="add">
+								<form method="POST" action="?/add" use:enhance={keep}>
+									<input type="hidden" name="problemId" value={l.id} />
+									<button class="btn small">Add</button>
+								</form>
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+		<Pager info={data.libraryPager} anchor="library" label="Library pages" />
+	{:else}
+		<p class="dim">{data.q ? 'No problems match.' : 'No other problems you can add.'}</p>
+	{/if}
+</section>
+
 <div class="cols">
-	<section class="card">
-		<h2>Add from the library</h2>
-		{#if data.library.length}
-			<form method="POST" action="?/add" use:enhance={keep}>
-				<label class="field">
-					<span>Problem</span>
-					<select name="problemId" required>
-						{#each data.library as l (l.id)}
-							<option value={l.id}>{l.title} ({l.slug})</option>
-						{/each}
-					</select>
-				</label>
-				<button class="btn primary">Add</button>
-			</form>
-		{:else}
-			<p class="dim">No other problems you can add.</p>
-		{/if}
-	</section>
 	<section class="card">
 		<h2>New problem</h2>
 		<form method="POST" action="?/create" use:enhance>
@@ -122,10 +140,15 @@
 				};
 			}}
 		>
-			<label class="field">
-				<span>Kattis or ICPC zip, up to 40 MB</span>
-				<input type="file" name="package" accept=".zip,application/zip" required />
-			</label>
+			<div class="field">
+				<DropZone
+					name="package"
+					label="Drop a package zip"
+					hint="Kattis or ICPC, up to 40 MB."
+					accept=".zip,application/zip"
+					required
+				/>
+			</div>
 			<button class="btn primary" disabled={busy}>{busy ? 'Importing...' : 'Import'}</button>
 		</form>
 	</section>
@@ -181,6 +204,22 @@
 	}
 	.side {
 		gap: 0.5rem;
+	}
+	.library {
+		margin-bottom: 1rem;
+	}
+	.library h2 {
+		margin-top: 0;
+	}
+	.search {
+		margin-bottom: 1rem;
+		max-width: 30rem;
+	}
+	.search input {
+		flex: 1;
+	}
+	.add {
+		text-align: right;
 	}
 	.cols {
 		display: grid;

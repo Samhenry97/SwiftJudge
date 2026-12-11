@@ -6,6 +6,7 @@
 	 */
 	import { deserialize } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
+	import DropZone from '#lib/components/DropZone.svelte';
 
 	const MAX_BYTES = 40 * 1024 * 1024;
 
@@ -23,7 +24,8 @@
 	let items = $state<Item[]>([]);
 	let running = $state(false);
 	let stopping = $state(false);
-	let input: HTMLInputElement;
+	let input = $state<HTMLInputElement>();
+	let chosen = $state<File[]>([]);
 
 	const finished = $derived(
 		items.filter((i) => i.state === 'done' || i.state === 'failed' || i.state === 'skipped').length
@@ -46,9 +48,9 @@
 	const warned = $derived(items.filter((i) => i.state === 'done' && i.warnings?.length).length);
 	const skipped = $derived(items.filter((i) => i.state === 'skipped').length);
 
-	function pick() {
+	function pick(picked: File[]) {
 		if (running) return;
-		const files = [...(input.files ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+		const files = [...picked].sort((a, b) => a.name.localeCompare(b.name));
 		items = files.map((file) => ({ file, state: 'waiting', sent: 0 }));
 	}
 
@@ -124,7 +126,8 @@
 
 	function reset() {
 		items = [];
-		input.value = '';
+		chosen = [];
+		if (input) input.value = '';
 	}
 
 	const LABEL = {
@@ -143,19 +146,17 @@
 </p>
 {#if serverError}<p class="error" role="alert">{serverError}</p>{/if}
 <form method="POST" action="?/import" enctype="multipart/form-data" onsubmit={run}>
-	<label class="field">
-		<span>Packages</span>
-		<input
-			bind:this={input}
-			type="file"
-			name="package"
-			accept=".zip,application/zip"
-			multiple
-			required
-			disabled={running}
-			onchange={pick}
-		/>
-	</label>
+	<DropZone
+		bind:input
+		bind:files={chosen}
+		name="package"
+		label="Drop package zips here"
+		accept=".zip,application/zip"
+		multiple
+		required
+		disabled={running}
+		onchange={pick}
+	/>
 	<div class="row">
 		{#if running}
 			<button type="button" class="btn" disabled={stopping} onclick={() => (stopping = true)}>

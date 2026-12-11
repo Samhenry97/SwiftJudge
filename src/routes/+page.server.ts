@@ -1,13 +1,18 @@
 import { redirect } from '@sveltejs/kit';
-import { myContests, openContests } from '#lib/server/contests.ts';
+import { contestList } from '#lib/server/contests.ts';
+import { pageFrom, pager } from '#lib/server/paging.ts';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ locals }) => {
+export const load: PageServerLoad = async ({ locals, url }) => {
 	const v = locals.viewer;
 	if (v?.kind === 'login') redirect(303, `/c/${v.contest.slug}`);
-	const [open, mine] = await Promise.all([
-		openContests(locals.db),
-		v?.kind === 'account' ? myContests(locals.db, v.account.id) : []
-	]);
-	return { open, mine, now: Date.now() };
+	const now = Date.now();
+	const paging = pageFrom(url, 'page');
+	const list = await contestList(
+		locals.db,
+		v?.kind === 'account' ? v.account.id : null,
+		paging,
+		now
+	);
+	return { contests: list.rows, pager: pager(url, paging, list.total), now };
 };
