@@ -245,3 +245,17 @@ describe('sample tie-breaker', () => {
 		expect(board.rows.map((r) => r.rank)).toEqual([1, 1]);
 	});
 });
+
+describe('reveal', () => {
+	it('shows a revealed cell while the rest of the board stays frozen', () => {
+		const subs = [sub('a', 'p', 70, 'AC'), sub('a', 'q', 75, 'AC'), sub('b', 'p', 80, 'WA')];
+		const frozen = { freezeAtMs: 60 * MIN };
+		const before = run(subs, frozen);
+		expect(row(before, 'a')).toMatchObject({ solved: 0 });
+		const after = run(subs, { ...frozen, revealed: new Set(['a/p']) });
+		expect(row(after, 'a')).toMatchObject({ solved: 1, penalty: 70 });
+		expect(row(after, 'a').cells.q).toMatchObject({ solved: false, pending: 1 });
+		expect(row(after, 'b').cells.p).toMatchObject({ pending: 1, attempts: 0 });
+		expect(after.frozen).toBe(true);
+	});
+});

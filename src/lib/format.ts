@@ -13,6 +13,15 @@ export function formatSince(then: number, now: number): string {
 	return min % 60 ? `${h} h ${min % 60} min` : `${h} h`;
 }
 
+/** "812 bytes", "12.3 KB", "8 MB". */
+export function formatSize(bytes: number): string {
+	if (bytes < 1024) return `${bytes} byte${bytes === 1 ? '' : 's'}`;
+	const kb = bytes / 1024;
+	if (kb < 1024) return `${+kb.toFixed(kb < 10 ? 1 : 0)} KB`;
+	const mb = kb / 1024;
+	return `${+mb.toFixed(mb < 10 ? 1 : 0)} MB`;
+}
+
 /** "Firefox on macOS" from a user agent string. */
 export function deviceName(ua: string | null): string {
 	if (!ua) return 'Unknown device';

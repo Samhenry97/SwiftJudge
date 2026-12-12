@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"bytes"
+	"runtime"
+	"testing"
+)
 
 func f(v float64) *float64 { return &v }
 
@@ -72,5 +76,39 @@ func TestFirstDifferenceMessage(t *testing.T) {
 	r := Compare([]byte("1 2 3\n"), []byte("1 5 3\n"), Comparison{LenientWhitespace: true})
 	if r.Message != `Token 2: expected "2", got "5".` {
 		t.Fatalf("message %q", r.Message)
+	}
+}
+
+// A big wrong output used to be split into slices of lines and tokens, 24 bytes for each, and 64
+// MB of "1\n" ran the agent out of its 3 GiB. Comparing must not allocate per line or token.
+func TestCompareDoesNotAllocatePerToken(t *testing.T) {
+	const size = 8 << 20
+	cases := []struct {
+		name      string
+		want, got []byte
+		c         Comparison
+	}{
+		{"lines", []byte("2\n"), bytes.Repeat([]byte("1\n"), size/2), Comparison{}},
+		{"blank lines", []byte("2\n"), bytes.Repeat([]byte("\n"), size), Comparison{}},
+		{"carriage returns", []byte("2\n"), bytes.Repeat([]byte("\r"), size), Comparison{}},
+		{"tokens", bytes.Repeat([]byte("1 "), size/2), append(bytes.Repeat([]byte("1 "), size/2-1), "x2"...), Comparison{}},
+		{"floats", []byte("2\n"), bytes.Repeat([]byte("1\n"), size/2), Comparison{FloatAbs: f(1e-6)}},
+		{"extra text", []byte("1\n"), append(bytes.Repeat([]byte("1 "), size/2), "x"...), Comparison{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			Compare(tc.want, tc.got, tc.c)
+			runtime.ReadMemStats(&after)
+			// Float mode parses each token through a short-lived string, so allow for that.
+			limit := uint64(1 << 20)
+			if tc.c.FloatAbs != nil {
+				limit = 64 << 20
+			}
+			if n := after.TotalAlloc - before.TotalAlloc; n > limit {
+				t.Fatalf("allocated %d MB comparing %d MB", n>>20, len(tc.got)>>20)
+			}
+		})
 	}
 }

@@ -2,7 +2,9 @@
 	import Scoreboard from './Scoreboard.svelte';
 	import { LiveBoard } from '#lib/live.svelte.ts';
 	import { formatClock } from '#lib/clock.ts';
+	import SponsorStrip from './SponsorStrip.svelte';
 	import type { LiveMessage } from '#lib/board.ts';
+	import type { SponsorView } from '#lib/sponsor.ts';
 
 	let {
 		title,
@@ -10,7 +12,8 @@
 		socket,
 		ticketUrl,
 		projector = false,
-		theme = 'auto'
+		theme = 'auto',
+		sponsors = []
 	}: {
 		title: string;
 		initial: LiveMessage | null;
@@ -20,6 +23,8 @@
 		ticketUrl: string;
 		projector?: boolean;
 		theme?: 'auto' | 'light' | 'dark';
+		/** Shown on the projector before the start and once the final board is out. */
+		sponsors?: SponsorView[];
 	} = $props();
 
 	// svelte-ignore state_referenced_locally
@@ -47,6 +52,14 @@
 				return `${formatClock(clock.remainingMs ?? 0)} left`;
 		}
 	});
+
+	const showSponsors = $derived(
+		projector &&
+			sponsors.length > 0 &&
+			!!clock &&
+			!!msg &&
+			(clock.phase === 'before' || (clock.phase === 'over' && !msg.board.frozen))
+	);
 
 	// The projector scrolls long boards slowly from top to bottom, waits, then starts again.
 	let scroller = $state<HTMLElement>();
@@ -128,6 +141,9 @@
 		/>
 	{:else}
 		<p class="dim">The board isn't available right now.</p>
+	{/if}
+	{#if showSponsors}
+		<SponsorStrip {sponsors} large />
 	{/if}
 </div>
 

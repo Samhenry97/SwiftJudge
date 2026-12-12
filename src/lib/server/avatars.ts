@@ -10,6 +10,7 @@ import { and, eq } from 'drizzle-orm';
 import type { Db } from './db/index.ts';
 import { accountIdentities, accounts } from './db/schema.ts';
 import { sha256Hex } from './ids.ts';
+import { imageType } from './image-type.ts';
 import type { Provider } from './oauth.ts';
 
 export const MAX_UPLOAD_BYTES = 2_000_000;
@@ -18,16 +19,6 @@ const SIZE = 256;
 type Source = Provider | 'upload';
 
 export const avatarUrl = (key: string | null) => (key ? `/${key}` : null);
-
-/** The image type from the file's first bytes. Never trust the name or the browser's label. */
-function imageType(b: Uint8Array): string | null {
-	if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
-	if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
-	if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return 'image/gif';
-	const ascii = (from: number, to: number) => String.fromCharCode(...b.subarray(from, to));
-	if (b.length > 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
-	return null;
-}
 
 /** Only fetch from the hosts Google and GitHub serve pictures from. */
 function pictureUrl(raw: string): URL | null {

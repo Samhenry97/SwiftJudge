@@ -134,7 +134,7 @@ The spike (`spike/RESULTS.md`) showed this works: isolate gets writable cgroups 
 
 **Instance size:** a custom size of 1 vCPU, about 3 GiB memory and about 6 GB disk, passed to `start()`. That fits a Java submission plus compiling, and costs about half of `standard-2` (1 vCPU, 6 GiB), since memory is billed on reserved size. Cloudflare's docs allow it (section 19). If a custom container fails to start, the slot falls back to `standard-2` for an hour. CPU is billed on use, so it costs the same however judges are split. A 5-hour contest with 8 judges costs roughly $1 with the custom size, or $2 to $3 with `standard-2`.
 
-Each container runs a small judge agent, written in Go, listening on a local port. The `JudgeSlot` DO drives it over that port. The container has no internet (`enableInternet: false`), so the DO fetches test data from R2 and pushes it in. The agent caches test data by content hash, so each container downloads a problem's data once.
+Each container runs a small judge agent, written in Go, listening on a local port. The `JudgeSlot` DO drives it over that port. The container has no internet (`enableInternet: false`), so the DO fetches test data from R2 and pushes it in. The agent caches test data by content hash, so each container downloads a problem's data once. Sources go the same way: the request names the source by hash and the slot uploads it, so a large source never rides inside the request JSON. A submission's source is already a blob, a staff test run's becomes one, and a sample run's waits under `runs/<id>` in R2 only until the run comes back.
 
 Every compile and run happens inside isolate, with these limits:
 
@@ -269,7 +269,7 @@ Settings are stored as JSON on contests and problems and checked with one schema
 - **Statements** are rendered on the server. Raw HTML is escaped and images can only point at the problem's own files, because staff of other contests can edit shared problems.
 - **Problem package import.** Import the Kattis/ICPC problem package format (zip, up to 40 MB) with statements, samples, hidden tests, limits and checkers. Both the legacy and the 2023-07 layouts work, and LaTeX statements are roughly converted to Markdown for an editor to tidy. Export the same format.
 - **Solutions** are kept with the problem, not a version, each with the verdict it should get (accepted, wrong answer, time limit and so on). Package import keeps single-file solutions from `submissions/<verdict folder>/`, export writes them back, and staff can save more from the Test tab. Adding one never starts a new version.
-- **Test tab.** Anyone who can edit a problem can run code against every test of any of its versions, including one still being edited: pasted code, a file, or the kept solutions, one at a time or all at once. A test run isn't a submission. Nothing goes in D1, so it never locks a version, enters the audit log or touches a board. The practice room queues it behind official submissions and rejudges, in its box lane under the site-wide container cap, keeps it in Durable Object storage with failing output in R2, and deletes both after an hour. The tab shows per-test results with the diff view, flags a kept solution whose verdict doesn't match, and suggests a time limit of at least 1.5 times the slowest accepted test. Standard problems only until step 7.
+- **Test tab.** Anyone who can edit a problem can run code against every test of any of its versions, including one still being edited: pasted code, a file, or the kept solutions, one at a time or all at once. A test run isn't a submission. Nothing goes in D1, so it never locks a version, enters the audit log or touches a board. The practice room queues it behind official submissions and rejudges, in its box lane under the site-wide container cap, keeps a small record of it in Durable Object storage (the source is a blob in R2, so the record holds only its hash) with failing output in R2, and deletes both after an hour. The tab shows per-test results with the diff view, flags a kept solution whose verdict doesn't match, and suggests a time limit of at least 1.5 times the slowest accepted test. Standard problems only until step 7.
 - **Contest problems** get a letter and the divisions that include them. Each letter gets a pastel colour from its place in the contest (A is always the first colour), used on team pages, the scoreboard and the contest list. There are no balloon colours.
 - **Tags** describe the topic, for example `graphs`, `dynamic programming` or `greedy`. Admins manage one shared tag list so the same idea doesn't end up under three spellings. Problems also get an optional difficulty (1 to 5).
 
@@ -307,10 +307,11 @@ A public problem list where anyone with a site account can solve problems outsid
 
 - The statement says what the program takes, not what it does. Teams send input and get the hidden program's output.
 - Queries run in the box lane, in the same sandbox as everything else.
-- Every query and answer is logged, so judges can see how a team worked it out. This log is separate from the audit log.
 - Per-contest and per-problem settings: query cap, rate limit, and whether queries add penalty time.
 - Teams solve it with a normal submission, judged against hidden tests.
-- Queries are stored in `testbox_queries`, with the input and output in R2 under `testbox/<id>/`. Judges see them on the contest's **Test box queries** tab, filtered by problem or team. The tab only shows when the contest has a test box problem.
+- The box sits in the statement column, after the samples, with one line of limits under it: input size, rate, queries left, penalty, and how many queries are kept.
+- Storage is bounded. Queries are rows in `testbox_queries`, holding the first 4 KB of the input and output. Each team (or practice account) keeps contents for its newest 20 queries per problem. Contests keep a row with no contents for each older query, since penalties count the queries sent before the solve. Practice deletes older rows. The cap reads `testbox_counts`, which only goes up, so trimming never gives anyone extra queries. Nothing goes to R2.
+- Judges see recent queries on the contest's **Test box queries** tab, filtered by problem or team, mainly to settle disputes. Older queries show only their time. The tab only shows when the contest has a test box problem.
 - The penalty for queries (`testbox.queryPenaltyMinutes`) is a setting now, and scoring uses it in step 7.
 
 ## 8. Team experience
@@ -322,7 +323,7 @@ A public problem list where anyone with a site account can solve problems outsid
   - If the input still matches a sample, the result shows the expected output with a diff.
   - Edited input is custom input. Only their output shows.
   - Every run shows stdout, stderr, time and memory.
-  - Nothing about sample runs is stored beyond rate limit counts. A run job (sample run, custom input or test box query) lives only in the room DO's memory, under the key `x:<id>`, in the box lane. The Worker request waits up to two minutes for the answer. If the DO restarts, the run is lost and the page asks you to try again.
+  - Nothing about sample runs is stored beyond rate limit counts. A run job (sample run, custom input or test box query) lives only in the room DO's memory, under the key `x:<id>`, in the box lane. The source waits in R2 under `runs/<id>`, and the Worker deletes it when the run returns. The Worker request waits up to two minutes for the answer. If the DO restarts, the run is lost and the page asks you to try again.
 - **Submissions:** live verdict updates over the WebSocket, per-test results for samples only, compiler output on Compile Error, and judge notes on overrides.
 - **The result card.** Submitting keeps you on the problem page. A card under Submit shows a progress bar while the judge works, then the verdict in plain words with one line on where it failed: "on sample 2" or "on a hidden test", never a hidden test's number.
   - The bar never shows how many tests there are. Each test takes a share of the bar by its input size, and the judge reports progress in batches every 250 ms, so tests that end close together arrive as one step.
@@ -366,7 +367,7 @@ Points per problem and the sample tie-breaker are optional settings. Partial sco
 - After the freeze time, new submissions show as pending on the public board. Teams still see their own verdicts.
 - The frozen board gets a cool frosted tint and a "Frozen at 4:00" banner.
 - The public board shows everything again once an admin unfreezes it (`contests.unfrozen_at`, on the Clock tab). The admin can freeze it again.
-- At the end an admin unfreezes at once or runs the reveal: teams are unfrozen from the bottom of the board up, one pending submission at a time, on the projector.
+- At the end an admin unfreezes at once or runs the reveal (Manage, Reveal, linked from the Clock tab once the contest is over). Each step shows one hidden cell: the lowest team on the public board with frozen results, its first such problem from the left. Unofficial teams sit at the bottom, so they go first. The step runs in the contest room, the cells shown so far are kept in `contests.reveal`, and the audience link follows along. Space or the right arrow steps. After the last cell the board unfreezes.
 
 ### 9.3 Divisions
 
@@ -414,14 +415,19 @@ Staff can solve during their own contest without pushing real teams down. A team
 ## 11. Balloons
 
 - Each team's first solve of a problem creates a delivery: team (alias and seat), problem letter, and a flag if it's the first solve overall.
-- Runners claim deliveries the same way judges claim submissions, then mark them delivered.
-- Setting: whether balloons keep coming during the freeze.
+- Runners claim deliveries the same way judges claim submissions, then mark them delivered, on the Balloons tab (runners, judges and admins). They see the alias and seat when names are masked. There are no balloon colours: each problem's letter colour stands in.
+- Setting: whether balloons keep coming during the freeze (`balloonsDuringFreeze`, on by default). When it's off, frozen solves get balloons once the board unfreezes.
 - Overturning an Accepted verdict flags the delivery so the runner can take the balloon back.
+- The contest room keeps balloons in step with the board after every rebuild (`src/lib/server/balloons.ts`), so verdicts, overrides, rejudges and unfreezes all work the same way.
 
 ## 12. Printing
 
 - **Problemset PDF.** When the problems are ready, an admin clicks "Lock problemset". Browser Rendering prints a dedicated print page to PDF: cover page, one problem per page starting on a new page, problem letters, limits, sample tables and rendered math. The PDF is saved to R2 with the problem versions it used. Each division with its own problem set gets its own PDF. Editing a problem after locking shows a warning that the PDF is out of date.
-- **Login sheets.** Printed when logins are created or passwords reset, since passwords can't be shown later. A PDF with one card per login: the contest's sign-in address, role, username, password, and for teams the alias and real team name, with cut lines between cards. Team cards and staff cards print as separate PDFs, so staff passwords never end up in a pile of team cards.
+- **Problemset PDF, as built:** the Problemset tab locks each part (one per division, or one for everyone) and prints it with Browser Rendering's `pdf` quick action from standalone HTML (`src/lib/server/problemset.ts`): images inlined, KaTeX and fonts from jsDelivr, US letter. The PDF goes to R2 under `problemsets/`, and `problemset_locks` keeps the versions. The tab, the contest's Problems tab and the problem editor warn when a lock is out of date. Preview shows the same HTML. `pnpm dev` doesn't pass the Browser Rendering binding through, so locking only works on the live site.
+- **Problemset page breaks:** a sample stays whole and moves to the next page if it doesn't fit. A sample over 40 lines splits between lines, with its header row repeated. Samples whose lines are wider than 44 characters print input above output at full width, so grids and pictures don't wrap, and lines over 92 characters print smaller. Headings stay with the text after them, paragraphs keep at least 3 lines on each side of a break, and images, formulas, code blocks and list items don't split.
+- **Problemset cover and sponsors:** the Problemset tab sets the cover (`contests.cover`, read through `coverOf` in `src/lib/cover.ts`): on or off, a subtitle, markdown instructions, a boxed warning ("Do not open until told to." by default) and a double-sided switch. Sponsors (`sponsors` table) have a name, a logo, an optional link and a "large" flag for headline sponsors, in an order the admin sets. Logos are PNG, JPEG, GIF, WebP or SVG up to 2 MB, stored once under `logos/<sha256>` and served from `/logos/<hash>` with a sandbox CSP, so an SVG opened on its own can't run scripts. They print along the foot of the cover and under the printed standings, and the projector shows them before the start and once the board is final. Copying a contest copies its cover and sponsors. Changing the cover or sponsors marks a locked PDF out of date (`problemset_locks.cover_hash`). Preview has a greyscale option for black and white printers.
+- **Double-sided printing:** Chrome ignores `break-before: right` when it prints to PDF, so each problem title is a top-level heading, Chrome writes a PDF outline (`outline: true`), and `finishProblemset` (`src/lib/server/pdf-pages.ts`, pdf-lib) reads where each problem starts and inserts a page saying "This page is intentionally blank" before any that would land on a left-hand page. It stamps the page numbers too, so they count the blanks. The outline also gives the PDF one bookmark per problem.
+- **Login sheets.** Printed when logins are created or passwords reset, since passwords can't be shown later. One card per login: the contest's sign-in address, role, username, password, and for teams the alias and real team name, with cut lines between cards. Each batch of logins has one role, so team cards and staff cards always print separately. Decided: the browser prints these (Print login cards, then Save as PDF), so passwords never go to Browser Rendering or R2.
 - **Print styles** are always light, whatever mode the screen is in.
 
 ## 13. Rate limits
@@ -432,15 +438,16 @@ Per team, counted in the contest DO, with contest settings for each. In practice
 - Sample runs (for example 10 per minute)
 - Test box queries (rate plus the per-problem cap)
 - Clarifications
-- Source file size (for example 64 KB)
+- Source file size: 8 MB by default, up to 16 MB. Teams may send precomputed tables, and sources live in R2, so the limit only guards the browser and the form post. The editor shows the size against the limit, and pages show only the first 256 KB of a source.
 
 The team sees how long to wait, not just "too many requests".
 
 ## 14. Exports
 
-- Final standings as CSV and as a printable page, per division, masked or unmasked.
-- A full contest archive to R2: settings, problems, submissions, verdicts, audit log and clarifications.
-- Per-team results summary for coaches.
+- Final standings as CSV and as a printable page, per division, masked or unmasked. They come from the judge board, so the freeze never hides anything. Unofficial teams are marked and placed after the official ones.
+- A full contest archive to R2: settings, problems, submissions, verdicts, audit log and clarifications. One zip under `archives/<contest>/`, with sources up to 32 MB in total, and no audience tokens or password hashes.
+- Per-team results summary for coaches: a printable page, one team per page, with real names.
+- All on the Exports tab (`src/lib/server/exports.ts`).
 
 ## 15. Data model (D1)
 
@@ -454,7 +461,7 @@ IDs are random (ULIDs). Times are UTC milliseconds.
 | `email_tokens` | token_hash, account_id, purpose (confirm or reset), expires_at |
 | `activity` | id, contest_id, actor (account or contest login), action, target, details (JSON), at |
 | `sessions` | token_hash, account_id or contest_login_id, expires_at |
-| `contests` | id, slug, name, visibility (open or private), starts_at (null if permanent), duration_ms, freeze_at_ms, settings (JSON), audience_token, unfrozen_at, names_shown_at, state |
+| `contests` | id, slug, name, visibility (open or private), starts_at (null if permanent), duration_ms, freeze_at_ms, settings (JSON), audience_token, unfrozen_at, names_shown_at, reveal (JSON, while the reveal runs), state |
 | `contest_pauses` | id, contest_id, paused_at, resumed_at (null while paused) |
 | `contest_staff` | contest_id, account_id or invited_email, role (contest admin, judge or runner) |
 | `divisions` | id, contest_id, name, alias_prefix, audience_token |
@@ -474,11 +481,12 @@ IDs are random (ULIDs). Times are UTC milliseconds.
 | `verdict_changes` | submission_id, contest_id, from and to verdict, from and to published, reason (judged, rejudge, confirm or override), by account or login, rejudge_id, note, at |
 | `rejudges` | id, contest_id, scope, problem_id or submission_id, preview, state (running, ready, applied or discarded), total, done, created_by |
 | `rejudge_items` | rejudge_id, submission_id, version, state, lease, attempts, old_verdict, new_verdict, result (JSON), applied_at |
-| `testbox_queries` | id, contest_id and team_id (both null for practice), account_id (practice only), problem_id, version, input_bytes, output_bytes, verdict, time_ms, contest_time_ms, created_at. Input and output are in R2 under `testbox/<id>/` |
+| `testbox_queries` | id, contest_id and team_id (both null for practice), account_id (practice only), problem_id, version, input_bytes, output_bytes, input and output (first 4 KB, null once trimmed), verdict, time_ms, contest_time_ms, created_at |
+| `testbox_counts` | asker (`team:<id>` or `account:<id>`), problem_id, count. Only goes up |
 | `clarifications` | id, contest_id, team_id, problem_id, question, answer, public, answered_by |
 | `announcements` | id, contest_id, body, at |
-| `balloons` | id, contest_id, team_id, problem_id, first_solve, claimed_by, delivered_at, revoked |
-| `problemset_locks` | contest_id, division_id, pdf_key, versions (JSON), locked_at |
+| `balloons` | id, contest_id, team_id, problem_id, first_solve, claimed_by, claimed_by_name, claimed_at, delivered_at, revoked_at, returned_at |
+| `problemset_locks` | id, contest_id, division_id, pdf_key, pdf_size, versions (JSON), locked_by, locked_by_name, locked_at |
 
 - **Nothing is deleted automatically,** except staff test runs, which last an hour (section 6). Contests, submissions, logs and files stay until an admin deletes them. Deleting a contest asks for confirmation and writes the archive export to R2 first.
 - Outputs are stored in R2 only for failing tests and only up to the display cap. Accepted runs keep times and memory only.
@@ -538,18 +546,21 @@ What it got wrong, and what we do instead:
 4. **Judging.** Built on 2026-12-10. Staff test runs and kept solutions on the problem's Test tab added on 2026-12-11. The judge image passes its smoke test in local Docker (all 8 languages and every verdict), but nothing has run in Cloudflare containers yet. The board preview for rejudges waits for scoring in step 7. Contest DO queue, `JudgeSlot` pool, judge agent, comparison, verdicts, auto or hold, audit log, judge queue with claims, diff view.
 5. **Interactive and test box problems.** Built on 2026-12-11 and deployed. The judge agent runs interactors with transcripts and an idle limit, and runs sample runs, custom input and test box queries. The judge image passes its smoke test in local Docker. Judges see transcripts and the test box query log. Contest teams get the query form with the team side in step 8.
 6. **Practice archive.** Built on 2026-12-11 and deployed. Search and filters, the show tags switch, the problem page with CodeMirror, sample runs, custom input, test box queries, submissions and progress. Problems in a contest that hasn't ended stay hidden.
-7. **Live contest.** Built and deployed on 2026-12-11. Migration 0008. Tested against local D1 with sockets from Node: views, freeze, divisions, masking and clock broadcasts all behave, but nobody has looked at the board in a browser yet. Left for later: the sample tie-breaker setting isn't used in scoring yet, and boards are sent whole (about 50 to 100 KB for 300 teams), which the step 10 load test should measure. Scoring, both boards, freeze, divisions, masking, audience link, projector mode, clock controls.
+7. **Live contest.** Built and deployed on 2026-12-11. Migration 0008. Sam has checked the board in a browser. The sample tie-breaker counts in scoring: among teams still tied after score, penalty and last solve, more problems with a judged submission that passed every sample ranks higher, for problems with the setting on. Boards are sent whole (about 50 to 100 KB for 300 teams). Scoring, both boards, freeze, divisions, masking, audience link, projector mode, clock controls.
 8. **Team side.** Built and deployed on 2026-12-11. Migration 0009 (clarifications and announcements). Tested locally with `LOCAL=1 pnpm dev` and `scripts/seed-local.mjs`, which now also seeds a running contest with two team logins. Submit, live verdicts over the feed socket, sample runs and custom input, test box queries, clarifications, announcements, rate limits, joining open contests, and contest states on the contest list.
-9. **Contest day extras.** Problemset and login sheet PDFs, balloons and runners, rejudge with preview, reveal, exports. Balloons and exports must skip or mark unofficial teams (section 9.6).
+9. **Contest day extras.** Built on 2026-12-11, not deployed yet. Migrations 0012 (balloons, problemset locks, `contests.reveal`) and 0013 (cover and sponsors) are applied to the live database. Problemset and login sheet PDFs, balloons and runners, rejudge with preview, reveal, exports. Balloons skip unofficial teams and exports mark them (section 9.6).
    - Unofficial teams (section 9.6) built on 2026-12-11. Migration 0011, which also marks teams that site admins and staff already joined.
-10. **Hardening.** A load test simulating 300 teams submitting at the same time in the last ten minutes. A crash test: kill a judge container mid-submission (and make the agent run out of memory) and check the submission is requeued, judged once, and the container comes back. A security review of every endpoint against section 2. A full practice contest with real people.
+   - Rejudge previews show how the judge board would move: each team's place, solves and penalty, before and after (`src/lib/server/rejudge-board.ts`).
+   - Tested on 2026-12-11 against the live D1 from `pnpm dev` with a throwaway contest, since deleted: tie-breaker, freeze, reveal order and steps, balloon claim, deliver, revoke, take back and return, rejudge board preview, CSV and masked CSV, coach pages, archive, login cards with aliases, and problemset preview and staleness. The PDF itself was printed by Browser Rendering from a separate Worker, since `pnpm dev` can't. Lock and print it once on the live site after deploying.
+   - Fixed on the way: two board rebuilds at once could give two teams the same alias. Alias writes now go in one batch and skip an alias someone already has.
+10. **Hardening.** A load test simulating 300 teams submitting at the same time in the last ten minutes. A crash test: kill a judge container mid-submission (and make the agent run out of memory) and check the submission is requeued, judged once, and the container comes back. A security review of every endpoint against section 2.
    - Load test, 2026-12-11, local dev with one judge (`scripts/loadtest.mjs`): 300 team feeds and 50 audience boards, 600 submissions over ten minutes. Every submission got a verdict (p50 1.1 s, p95 1.2 s, submit p95 173 ms, page p95 175 ms), with no socket failures or errors. Feed messages are about 1 KB. Board messages are 89 KB at p50 and 126 KB at most, so 50 viewers pulled about 1.3 GB in ten minutes. It found that a warm idle judge held the only seat and starved sample runs, now fixed by idle-seat eviction.
-   - Crash test, 2026-12-11 (`scripts/crashtest-local.mjs`): killing the judge mid-submission requeues it, it's judged once after the restart (one audit row, one result per test), and a judge killed while idle comes back for the next submission. The out-of-memory case isn't covered yet.
-   - Security review done, fixes in step 8's change. Still to do: a load test on production with containers, and the practice contest with real people.
+   - Crash test, 2026-12-11 (`scripts/crashtest-local.mjs`): killing the judge mid-submission requeues it, it's judged once after the restart (one audit row, one result per test), and a judge killed while idle comes back for the next submission. Run again on 2026-12-11 with a new case: a judge killed on every attempt at one submission ends it as a JE after `MAX_ATTEMPTS`, with one audit row. The test now leaves restarting the judge to `pnpm dev`, since starting one itself raced dev's restart and sometimes killed the new container.
+   - Out of memory, 2026-12-11, the judge image in Docker with 3 GiB like production: the agent itself could be run out of memory by a submission. Comparing split both outputs into slices of lines and tokens at 24 bytes each, so 64 MB of `1\n` (the highest output limit) took the agent to 2.9 GB, and 64 MB of blank lines killed the container. Even the default 8 MB limit could allocate 1.2 GB. The comparison now walks both outputs in place and allocates nothing per line or token (`TestCompareDoesNotAllocatePerToken`), with the same verdicts and messages as before (checked on 2 million random pairs). The same cases now peak at 265 MB, inside the 512 MB the agent has outside the sandbox cap, and run one after another with no out-of-memory kills.
+   - Security review done, fixes in step 8's change. Still to do, last: a load test on production with containers.
 
 ## 19. Open questions
 
-- Does Cloudflare accept a custom 1 vCPU, 3 GiB instance? Its docs (checked 2026-12-11) allow custom sizes from `start()` under the `durable_object` policy, from 1/16 vCPU, 256 MiB and 2 GB up to 4 vCPU, 12 GiB and 20 GB, with no ratio rules. `JUDGE_INSTANCE` is `custom` from step 10, and a slot whose custom container fails to start uses `standard-2` for an hour. Confirm on the next deploy with containers.
 - One image with every toolchain, or one per language? The spike image (GCC and Python) was 470 MB and started in 0.5 to 3.5 s. Java and .NET will add a lot, so measure cold starts again once they're in.
 - Similarity check for copied code after online contests. Left out for now.
 - Teams of several people in open contests. Solo only for now.
@@ -557,6 +568,8 @@ What it got wrong, and what we do instead:
 - Hold off for now: a plan for venues whose internet drops mid-contest.
 
 ## 20. Decided defaults
+
+- Judge containers run as a custom 1 vCPU, 3 GiB instance (`JUDGE_INSTANCE` is `custom`). Confirmed working in production on 2026-12-11. A slot whose custom container fails to start still falls back to `standard-2` for an hour.
 
 - Team logins are shared by the team and work on several devices.
 - Code editor: CodeMirror 6, loaded only on pages that need it. Code you type is kept in the browser's local storage per problem and language.

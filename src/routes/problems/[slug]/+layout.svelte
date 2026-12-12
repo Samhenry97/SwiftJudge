@@ -28,6 +28,12 @@
 			{data.problem.currentVersion + 1}, and contests keep the version they use until you move them.
 		</p>
 	{/if}
+	{#if data.printed}
+		<p class="notice">
+			A contest printed its problemset with this version. Changes here put that PDF out of date
+			until the contest's admin locks the problemset again.
+		</p>
+	{/if}
 	<nav class="tabs" aria-label="Problem">
 		{#each tabs as t (t.href)}
 			<a href={t.href} aria-current={page.url.pathname === t.href ? 'page' : undefined}>

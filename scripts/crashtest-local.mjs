@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 // Crash test for `LOCAL=1 pnpm dev` (PLAN.md section 18, step 10). Sends a slow submission to
 // the seed contest, kills the judge container with SIGKILL while it's judging (what an
-// out-of-memory kill looks like from outside), starts the container again, and checks the
-// submission went back on the queue and was judged exactly once. Local only: it reads the local
-// database and restarts the local `sj-judge-dev` container.
+// out-of-memory kill looks like from outside), waits for dev to start it again, and checks the
+// submission went back on the queue and was judged exactly once. Then it kills the judge every
+// time it takes one submission, and checks the room gives up with a judging error instead of
+// looping. Local only: it reads the local database and kills the local judge container.
 //
 //   node scripts/seed-local.mjs && node scripts/crashtest-local.mjs
+//
+// Against a second copy (scripts/dev-config.js), pass the same DEV_COPY and the dev server's
+// address: DEV_COPY=2 BASE=http://localhost:5175 node scripts/crashtest-local.mjs
 import { execFileSync, spawnSync } from 'node:child_process';
-import { AGENT_PORT } from './dev-config.js';
+import { JUDGE_CONTAINER as CONTAINER } from './dev-config.js';
 
-const BASE = 'http://localhost:5174';
+const BASE = process.env.BASE ?? 'http://localhost:5174';
 const COOKIE = 'sj_session=local-dev-team1-token';
-const CONTAINER = 'sj-judge-dev';
-const IMAGE = 'swiftjudge-judge:dev';
 // About a second of CPU on each of the three tests, under the 2 s limit.
 const SLOW = `import time
 t = time.process_time()
@@ -51,25 +53,18 @@ async function submit(source) {
 
 const state = (id) => sql(`select state, verdict, attempts from submissions where id = '${id}'`)[0];
 
-function startContainer() {
-	spawnSync('docker', ['rm', '-f', CONTAINER], { stdio: 'ignore' });
-	const r = spawnSync(
-		'docker',
-		[
-			'run',
-			'-d',
-			'--rm',
-			'--name',
-			CONTAINER,
-			'--privileged',
-			'--cgroupns=private',
-			'-p',
-			`127.0.0.1:${AGENT_PORT}:8080`,
-			IMAGE
-		],
-		{ stdio: 'ignore' }
-	);
-	if (r.status !== 0) throw new Error('could not start the judge container');
+// `pnpm dev` starts the judge again within a few seconds of it stopping (scripts/dev.mjs). The
+// test leaves that to it, since starting one here too races it and kills the new container.
+async function judgeBack() {
+	const until = Date.now() + 30_000;
+	for (;;) {
+		const r = spawnSync('docker', ['inspect', '-f', '{{.State.Running}}', CONTAINER], {
+			encoding: 'utf8'
+		});
+		if (r.stdout.trim() === 'true') return;
+		if (Date.now() > until) throw new Error('the judge container did not come back');
+		await sleep(250);
+	}
 }
 
 async function waitFor(id, pred, what, ms = 120_000) {
@@ -103,8 +98,8 @@ check(
 	mid.state === 'queued' || mid.state === 'judging',
 	JSON.stringify(mid)
 );
-startContainer();
-console.log('Started the judge container again.');
+await judgeBack();
+console.log('The judge container is back.');
 const done = await waitFor(id, (s) => s.state === 'done', 'a verdict');
 check(
 	'it gets judged after the restart',
@@ -121,7 +116,6 @@ check('one result per test, none doubled', tests === 3, `${tests} rows`);
 spawnSync('docker', ['kill', '-s', 'KILL', CONTAINER], { stdio: 'ignore' });
 await sleep(1000);
 const id2 = await submit('import sys\nprint(sum(map(int, sys.stdin.read().split())))\n');
-setTimeout(startContainer, 3000);
 const t2 = Date.now();
 const done2 = await waitFor(id2, (s) => s.state === 'done', 'a verdict after an idle crash');
 check(
@@ -129,6 +123,27 @@ check(
 	done2.verdict === 'AC',
 	`${((Date.now() - t2) / 1000).toFixed(1)} s`
 );
+
+// 3. A submission that takes down every judge that tries it, like one that runs the agent out of
+// memory: after MAX_ATTEMPTS deaths the room records a judging error.
+const MAX_ATTEMPTS = 3;
+const id3 = await submit(SLOW);
+for (let i = 1; i <= MAX_ATTEMPTS; i++) {
+	await waitFor(id3, (s) => s.state === 'judging' && s.attempts === i, `attempt ${i}`);
+	await sleep(800);
+	spawnSync('docker', ['kill', '-s', 'KILL', CONTAINER], { stdio: 'ignore' });
+	console.log(`Killed the judge on attempt ${i}.`);
+	await sleep(1500);
+	await judgeBack();
+}
+const done3 = await waitFor(id3, (s) => s.state === 'done', 'a judging error');
+check(
+	'a submission that kills every judge ends as a judging error',
+	done3.verdict === 'JE',
+	JSON.stringify(done3)
+);
+const changes3 = sql(`select reason from verdict_changes where submission_id = '${id3}'`);
+check('one verdict in the audit log for it', changes3.length === 1, JSON.stringify(changes3));
 
 const failed = results.filter((r) => !r.ok).length;
 console.log(failed ? `${failed} checks failed.` : 'Every check passed.');

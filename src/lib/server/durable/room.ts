@@ -73,10 +73,12 @@ import {
 	buildBoards,
 	feedFor,
 	messageFor,
+	nextRevealCell,
 	outgoing,
 	type BoardState,
 	type View
 } from '../board.ts';
+import { balloonSolves, solvesKey, syncBalloons } from '../balloons.ts';
 import type { FeedMessage, LiveMessage } from '../../board.ts';
 import type { ClockInput } from '../../clock.ts';
 import type { JudgeProgress, ProgressMessage } from '../../progress.ts';
@@ -138,6 +140,8 @@ export class ContestRoom extends DurableObject<Env> {
 	 * show plain "Judging" until the next report.
 	 */
 	private live = new Map<string, JudgeProgress>();
+	/** The solves balloons were last synced to, so unchanged boards skip the write. */
+	private balloonsSynced: string | null = null;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -251,6 +255,55 @@ export class ContestRoom extends DurableObject<Env> {
 		this.queueBroadcast();
 	}
 
+	/**
+	 * One step of the reveal (PLAN.md section 9.2). `start` begins it on the frozen board, `next`
+	 * shows the next hidden cell, and `stop` goes back to the frozen board. When `next` finds
+	 * nothing left, the board unfreezes and the reveal ends. The caller checks the viewer may
+	 * manage the contest. Runs here so two clicks can't show the same cell twice.
+	 */
+	async reveal(
+		room: string,
+		step: 'start' | 'next' | 'stop'
+	): Promise<{ ok: true; left: number; done: boolean } | { ok: false; error: string }> {
+		await this.ready(room);
+		const [c] = await this.db
+			.select({
+				freezeAtMs: contests.freezeAtMs,
+				unfrozenAt: contests.unfrozenAt,
+				startsAt: contests.startsAt,
+				reveal: contests.reveal
+			})
+			.from(contests)
+			.where(eq(contests.id, this.room));
+		if (!c || c.freezeAtMs === null || c.startsAt === null || c.unfrozenAt !== null) {
+			return { ok: false, error: "The board isn't frozen, so there's nothing to reveal." };
+		}
+		const set = async (reveal: { cells: string[]; last: string | null } | null) => {
+			await this.db.update(contests).set({ reveal }).where(eq(contests.id, this.room));
+		};
+		let done = false;
+		if (step === 'stop') await set(null);
+		else if (step === 'start') {
+			if (c.reveal) return { ok: false, error: 'The reveal is already running.' };
+			await set({ cells: [], last: null });
+		} else {
+			if (!c.reveal) return { ok: false, error: 'Start the reveal first.' };
+			const boards = await buildBoards(this.db, this.room);
+			const next = boards && nextRevealCell(boards);
+			if (next) await set({ cells: [...c.reveal.cells, next], last: next });
+			else {
+				await this.db
+					.update(contests)
+					.set({ reveal: null, unfrozenAt: Date.now() })
+					.where(eq(contests.id, this.room));
+				done = true;
+			}
+		}
+		// Straight to the sockets: the room is waiting on this.
+		await this.broadcast();
+		return { ok: true, left: this.boards?.hiddenCells.size ?? 0, done };
+	}
+
 	/** The board message for a page load. The caller decides the view from the session. */
 	async board(room: string, view: View): Promise<LiveMessage | null> {
 		await this.ready(room);
@@ -333,8 +386,27 @@ export class ContestRoom extends DurableObject<Env> {
 
 	private async currentBoards() {
 		if (this.room === PRACTICE_ROOM) return null;
-		this.boards ??= await buildBoards(this.db, this.room);
+		if (!this.boards) {
+			this.boards = await buildBoards(this.db, this.room);
+			// Balloons too, in case they changed while the room slept.
+			if (this.boards) {
+				const boards = this.boards;
+				this.ctx.waitUntil(
+					this.syncBalloons(boards).catch((e: unknown) =>
+						console.error('balloon sync failed', this.room, e)
+					)
+				);
+			}
+		}
 		return this.boards;
+	}
+
+	private async syncBalloons(boards: BoardState) {
+		const solves = balloonSolves(boards);
+		const key = solvesKey(solves);
+		if (key === this.balloonsSynced) return;
+		await syncBalloons(this.db, this.room, solves);
+		this.balloonsSynced = key;
 	}
 
 	private queueBroadcast() {
@@ -351,6 +423,9 @@ export class ContestRoom extends DurableObject<Env> {
 		this.boards = await buildBoards(this.db, this.room);
 		const boards = this.boards;
 		if (!boards) return;
+		await this.syncBalloons(boards).catch((e: unknown) =>
+			console.error('balloon sync failed', this.room, e)
+		);
 		const now = Date.now();
 		const out = new Map<string, string | null>();
 		for (const ws of this.ctx.getWebSockets()) {
@@ -426,7 +501,7 @@ export class ContestRoom extends DurableObject<Env> {
 		return { ids };
 	}
 
-	/** A problem's test runs from the last hour, newest first, without their source. */
+	/** A problem's test runs from the last hour, newest first, without their results. */
 	async listTestRuns(
 		room: string,
 		problemId: string
@@ -439,7 +514,7 @@ export class ContestRoom extends DurableObject<Env> {
 			.map((r) => ({ ...summarize(r), progress: this.live.get(r.id) ?? null }));
 	}
 
-	/** One test run with its source and result, if it belongs to this problem. */
+	/** One test run with its result, if it belongs to this problem. */
 	async testRun(room: string, problemId: string, id: string): Promise<TestRun | null> {
 		await this.ready(room);
 		const run = await this.getTestRun(id);
@@ -805,7 +880,8 @@ const testSpec = (run: TestRun): TestRunSpec => ({
 	problemId: run.problemId,
 	version: run.version,
 	languageId: run.languageId,
-	source: run.source,
+	sourceHash: run.sourceHash,
+	sourceSize: run.sourceSize,
 	label: run.label,
 	solutionId: run.solutionId,
 	expected: run.expected

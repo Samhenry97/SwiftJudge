@@ -56,6 +56,8 @@ export interface ContestOnlySettings {
 	unmaskOnUnfreeze: boolean;
 	/** Show unofficial teams below the official ones on the public board (section 9.6). */
 	showUnofficial: boolean;
+	/** Keep making balloons for solves during the freeze (section 11). */
+	balloonsDuringFreeze: boolean;
 	/** Locks the audience projector to a colour mode. */
 	projectorTheme: 'auto' | 'light' | 'dark';
 	/** Judge containers per lane (PLAN.md section 3). */
@@ -76,6 +78,12 @@ type DeepPartial<T> = {
 };
 export type ContestOverrides = DeepPartial<Settings>;
 export type ProblemOverrides = DeepPartial<ProblemSettings>;
+
+/**
+ * The most a contest can allow for one source file. Sources live in R2, and the judge gets them
+ * as cached files, so the limit only guards the browser and the form post.
+ */
+export const MAX_SOURCE_KB = 16 * 1024;
 
 export const SYSTEM_DEFAULTS: Settings = {
 	timeLimitMs: 2000,
@@ -103,12 +111,13 @@ export const SYSTEM_DEFAULTS: Settings = {
 		sampleRuns: { count: 10, seconds: 60 },
 		testboxQueries: { count: 10, seconds: 60 },
 		clarifications: { count: 5, seconds: 60 },
-		sourceKb: 64
+		sourceKb: 8192
 	},
 	showTags: false,
 	maskNames: false,
 	unmaskOnUnfreeze: false,
 	showUnofficial: true,
+	balloonsDuringFreeze: true,
 	projectorTheme: 'auto',
 	pools: { judge: 8, box: 2 },
 	warm: { judge: null, box: null, leadMinutes: 5 },
@@ -298,14 +307,18 @@ export function parseContestSettings(input: unknown): Parsed<ContestOverrides> {
 			if (rate) o[k] = rate;
 			else bad('Rate limits need a count from 1 to 1000 and a period from 1 to 3600 seconds.');
 		}
-		if (int(r.sourceKb, 1, 1024)) o.sourceKb = r.sourceKb as number;
-		else if (r.sourceKb !== undefined) bad('Set the source size limit between 1 and 1024 KB.');
+		if (int(r.sourceKb, 1, MAX_SOURCE_KB)) o.sourceKb = r.sourceKb as number;
+		else if (r.sourceKb !== undefined)
+			bad(`Set the source size limit between 1 and ${MAX_SOURCE_KB} KB.`);
 		out.rateLimits = o;
 	}
 	if (typeof input.showTags === 'boolean') out.showTags = input.showTags;
 	if (typeof input.maskNames === 'boolean') out.maskNames = input.maskNames;
 	if (typeof input.unmaskOnUnfreeze === 'boolean') out.unmaskOnUnfreeze = input.unmaskOnUnfreeze;
 	if (typeof input.showUnofficial === 'boolean') out.showUnofficial = input.showUnofficial;
+	if (typeof input.balloonsDuringFreeze === 'boolean') {
+		out.balloonsDuringFreeze = input.balloonsDuringFreeze;
+	}
 	if (input.projectorTheme !== undefined) {
 		if (['auto', 'light', 'dark'].includes(input.projectorTheme as string)) {
 			out.projectorTheme = input.projectorTheme as Settings['projectorTheme'];

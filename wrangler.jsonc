@@ -27,6 +27,8 @@
 	// Cloudflare Email Sending from swiftjudge.com: email confirmations and password resets.
 	// Remote in dev too, so confirmation links really arrive.
 	"send_email": [{ "name": "EMAIL", "remote": true }],
+	// Browser Rendering prints the problemset PDF (PLAN.md section 12).
+	"browser": { "binding": "BROWSER", "remote": true },
 	// Password sign-ins, per IP and per username. Cloudflare only allows 10 or 60 second periods.
 	// A school lab signs every team in from one address in the same few minutes, so the IP limit
 	// is high. The username limit is what protects three-word passwords (about 170 million).

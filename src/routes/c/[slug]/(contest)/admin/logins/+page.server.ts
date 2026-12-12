@@ -1,6 +1,11 @@
 import { fail } from '@sveltejs/kit';
+import { env } from 'cloudflare:workers';
 import { asc, eq } from 'drizzle-orm';
 import { contestLogins, teams, type ContestRole } from '#lib/server/db/schema.ts';
+import type { Contest } from '#lib/server/auth.ts';
+import type { Db } from '#lib/server/db/index.ts';
+import { roomStub } from '#lib/server/judging/stubs.ts';
+import { resolveSettings, SYSTEM_DEFAULTS } from '#lib/settings.ts';
 import { loadContest } from '#lib/server/auth.ts';
 import { activityRow } from '#lib/server/activity.ts';
 import { field } from '#lib/server/forms.ts';
@@ -65,6 +70,48 @@ const echo = (r: LoginRequest) => ({
 	column: r.column
 });
 
+/**
+ * What each login sheet card shows (PLAN.md section 12): the username and password, and for a
+ * team its alias and real name. Masked contests get their aliases first, so the cards carry them.
+ */
+async function cards(
+	db: Db,
+	contest: Contest,
+	role: ContestRole,
+	made: { username: string; password: string }[],
+	origin: string
+) {
+	const signIn = `${origin}/c/${contest.slug}/login`;
+	let byUser = new Map<
+		string,
+		{ name: string; alias: string | null; affiliation: string | null }
+	>();
+	if (role === 'team' && made.length) {
+		if (resolveSettings(SYSTEM_DEFAULTS, contest.settings, null).maskNames) {
+			await roomStub(env, contest.id)
+				.refreshBoards(contest.id)
+				.catch((e: unknown) => console.error('alias refresh failed', e));
+		}
+		const rows = await db
+			.select({
+				username: contestLogins.username,
+				name: teams.name,
+				alias: teams.alias,
+				affiliation: teams.affiliation
+			})
+			.from(contestLogins)
+			.innerJoin(teams, eq(teams.contestLoginId, contestLogins.id))
+			// The whole contest's teams: a list of usernames could pass D1's 100-parameter limit.
+			.where(eq(contestLogins.contestId, contest.id));
+		byUser = new Map(rows.map((r) => [r.username, r]));
+	}
+	return {
+		signIn,
+		contestName: contest.name,
+		cards: made.map((m) => ({ ...m, team: byUser.get(m.username) ?? null }))
+	};
+}
+
 async function plan(event: Parameters<Actions[string]>[0]) {
 	const { contest, access } = await loadContest(event, event.params.slug, 'manage');
 	const req = readRequest(await event.request.formData());
@@ -103,7 +150,11 @@ export const actions: Actions = {
 				p.req.role,
 				logins
 			);
-			return { created: made, createdRole: p.req.role };
+			return {
+				created: made,
+				createdRole: p.req.role,
+				sheet: await cards(event.locals.db, p.contest, p.req.role, made, event.url.origin)
+			};
 		} catch (e) {
 			console.error('creating logins failed', e);
 			return fail(409, {
@@ -134,10 +185,12 @@ export const actions: Actions = {
 			})
 		]);
 		await endLoginSessions(db, login.id);
+		const created = [{ username: login.username, password }];
 		return {
-			created: [{ username: login.username, password }],
+			created,
 			createdRole: login.role,
-			wasReset: true
+			wasReset: true,
+			sheet: await cards(db, contest, login.role, created, event.url.origin)
 		};
 	},
 

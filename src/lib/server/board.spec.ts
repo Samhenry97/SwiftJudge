@@ -57,6 +57,7 @@ describe('feedFor', () => {
 			['b', 'Real B']
 		]),
 		extensions: new Map([['a', 5000]]),
+		hiddenCells: new Set(),
 		teamSubmissions: new Map([
 			[
 				'a',

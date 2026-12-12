@@ -86,6 +86,9 @@
 			<h2 class="samples">Samples</h2>
 			<SampleList samples={data.samples} interactive={p.kind === 'interactive'} />
 		{/if}
+		{#if data.testbox}
+			<TestBoxPanel {...data.testbox} canQuery={data.isTeam} {form} />
+		{/if}
 		<ProblemAbout tags={data.tags} />
 	{/snippet}
 
@@ -121,21 +124,6 @@
 					Teams write and submit code here.
 				{/if}
 			</p>
-		{/if}
-
-		{#if data.testbox}
-			<TestBoxPanel
-				cap={data.testbox.cap}
-				left={data.testbox.left}
-				queries={data.testbox.queries}
-				canQuery={data.isTeam}
-				{form}
-			/>
-			{#if data.testbox.penaltyMinutes}
-				<p class="dim small">
-					Each query adds {data.testbox.penaltyMinutes} penalty minutes if you solve this problem.
-				</p>
-			{/if}
 		{/if}
 
 		{#if mine.length}
@@ -186,8 +174,5 @@
 		display: flex;
 		gap: 0.75rem;
 		align-items: center;
-	}
-	.small {
-		font-size: 0.85rem;
 	}
 </style>

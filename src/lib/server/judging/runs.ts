@@ -2,7 +2,8 @@
  * Runs nobody records: sample runs, custom input (PLAN.md section 8) and test box queries
  * (section 7.2). The Worker builds the agent's request here, the room queues it in the box lane
  * and waits for a slot to run it, and the answer goes straight back to the page. Nothing is
- * stored, except that test box queries are logged for judges (testbox.ts).
+ * kept, except that test box queries are logged for judges (testbox.ts). The source waits in R2
+ * while the run does, and the page deletes it after.
  */
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db/index.ts';
@@ -11,8 +12,18 @@ import { effectiveLimits, type Settings } from '../../settings.ts';
 import { agentProgram, programLanguages } from './programs.ts';
 import type { AgentProgram, RunRequest, RunResponse } from './protocol.ts';
 
-/** A run ready for a slot: the agent's request and the cached files it reads. */
-export type RunJob = { request: RunRequest; files: string[] };
+/**
+ * A run ready for a slot: the agent's request and the cached files it reads. `keys` gives the R2
+ * key for any file not stored under its hash, which is the submission's source: runs aren't
+ * recorded, so it sits under a temporary key (`runSourceKey`) only while the run waits.
+ */
+export type RunJob = { request: RunRequest; files: string[]; keys?: Record<string, string> };
+
+/** Where a run's source waits in R2. The page deletes it once the run comes back. */
+export const runSourceKey = (id: string) => `runs/${id}`;
+
+/** A source file the agent fetches by hash from `key` in R2. */
+export type SourceRef = { hash: string; key: string };
 
 /** How much stdout, stderr and transcript each run shows. */
 export const RUN_KEEP_BYTES = 64 * 1024;
@@ -53,7 +64,7 @@ export async function buildRun(
 		settings: Settings;
 		/** The submission. Not needed for test box queries. */
 		languageId?: string;
-		source?: string;
+		source?: SourceRef;
 		mode: RunMode;
 	}
 ): Promise<RunJob | { error: string }> {
@@ -104,7 +115,7 @@ export async function buildRun(
 		if (!lang || o.source === undefined) return { error: 'Pick a language first.' };
 		const submission: AgentProgram = {
 			sourceName: lang.sourceName,
-			source: o.source,
+			sourceHash: o.source.hash,
 			compileCmd: lang.compileCmd,
 			runCmd: lang.runCmd,
 			maxProcesses: lang.maxProcesses
@@ -149,7 +160,8 @@ export async function buildRun(
 				inputs,
 				keepOutputBytes: RUN_KEEP_BYTES
 			},
-			files: [...new Set(files)]
+			files: [...new Set([...files, o.source.hash])],
+			keys: { [o.source.hash]: o.source.key }
 		};
 	} catch (e) {
 		return { error: (e as Error).message };

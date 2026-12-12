@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
-import { getBlobText } from '#lib/server/blobs.ts';
+import { getBlobPreview } from '#lib/server/blobs.ts';
 import {
 	contestProblems,
 	languages,
@@ -77,7 +77,7 @@ export const load: PageServerLoad = async (event) => {
 					.where(and(eq(testResults.submissionId, s.id), eq(problemTests.isSample, true)))
 					.orderBy(asc(testResults.ord))
 			: Promise.resolve([]),
-		getBlobText(s.sourceHash)
+		getBlobPreview(s.sourceHash)
 	]);
 	return {
 		sub: {
@@ -95,6 +95,6 @@ export const load: PageServerLoad = async (event) => {
 		problem: { letter: row.letter, title: row.title },
 		language: row.language,
 		samples,
-		source: source ?? ''
+		source: source ?? { text: '', size: 0, cut: false }
 	};
 };

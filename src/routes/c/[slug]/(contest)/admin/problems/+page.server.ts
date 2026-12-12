@@ -18,6 +18,7 @@ import { field } from '#lib/server/forms.ts';
 import { pageFrom, pager } from '#lib/server/paging.ts';
 import { env } from 'cloudflare:workers';
 import { boardChanged } from '#lib/server/live-views.ts';
+import { latestLocks, problemsetParts, staleness } from '#lib/server/problemset.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async (event) => {
@@ -25,16 +26,24 @@ export const load: PageServerLoad = async (event) => {
 	const db = event.locals.db;
 	const q = event.url.searchParams.get('q')?.slice(0, 100) ?? '';
 	const paging = pageFrom(event.url, 'page', 20);
-	const [list, library, divs] = await Promise.all([
+	const [list, library, divs, parts, locks] = await Promise.all([
 		contestProblemList(db, contest.id),
 		listLibrary(db, event.locals.viewer, { q, paging, addingTo: contest.id }),
 		db
 			.select({ id: divisions.id, name: divisions.name })
 			.from(divisions)
 			.where(eq(divisions.contestId, contest.id))
-			.orderBy(asc(divisions.name))
+			.orderBy(asc(divisions.name)),
+		problemsetParts(db, contest.id),
+		latestLocks(db, contest.id)
 	]);
+	// A printed problemset that no longer matches the problems (PLAN.md section 12).
+	const stalePdf = parts.some((p) => {
+		const lock = locks.get(p.divisionId);
+		return lock && staleness(lock.versions, p.problems).length > 0;
+	});
 	return {
+		stalePdf,
 		problems: list.map((p) => ({
 			problemId: p.problemId,
 			slug: p.slug,

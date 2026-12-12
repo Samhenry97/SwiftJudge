@@ -114,6 +114,7 @@ export function contestSettingsFromForm(
 		maskNames: boolOf(form, 'maskNames'),
 		unmaskOnUnfreeze: boolOf(form, 'unmaskOnUnfreeze'),
 		showUnofficial: boolOf(form, 'showUnofficial'),
+		balloonsDuringFreeze: boolOf(form, 'balloonsDuringFreeze'),
 		projectorTheme: str(form, 'projectorTheme') || undefined,
 		pools: { judge: intOf(form, 'pools.judge'), box: intOf(form, 'pools.box') },
 		warm: {

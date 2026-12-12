@@ -12,17 +12,27 @@ import { getFiles, getProblemTags } from './problems.ts';
 import { listLanguages } from './languages.ts';
 import { renderVersion } from './statement.ts';
 import { resolveSettings, SYSTEM_DEFAULTS, effectiveLimits, type Settings } from '../settings.ts';
-import { languageAvailable } from './judging/submit.ts';
+import { checkSource, languageAvailable } from './judging/submit.ts';
 import {
 	buildRun,
 	checkRunInput,
+	MAX_RUN_INPUT_BYTES,
 	runError,
+	runSourceKey,
 	type RunMode,
 	type RunOutcome
 } from './judging/runs.ts';
+import { randomToken, sha256Hex } from './ids.ts';
 import { PRACTICE_ROOM } from './judging/rules.ts';
 import { roomStub } from './judging/stubs.ts';
-import { logQuery, queriesLeft, queryCount, recentQueries, type Asker } from './judging/testbox.ts';
+import {
+	KEPT,
+	logQuery,
+	queriesLeft,
+	queryCount,
+	recentQueries,
+	type Asker
+} from './judging/testbox.ts';
 import type { RunResponse } from './judging/protocol.ts';
 
 /** Samples bigger than this show as a download link, not inline. */
@@ -95,7 +105,6 @@ export async function loadSamples(db: Db, p: SolveTarget): Promise<Sample[]> {
 /** Everything the practice problem page shows. */
 export async function practicePage(
 	db: Db,
-	files: R2Bucket,
 	p: PracticeProblem,
 	accountId: string | null,
 	showTags: boolean
@@ -153,7 +162,10 @@ export async function practicePage(
 		testbox = {
 			cap: settings.testbox.queryCap,
 			left: queriesLeft(settings.testbox.queryCap, used),
-			queries: who ? await recentQueries(db, files, { who, problemId: problem.id }) : []
+			rate: settings.rateLimits.testboxQueries,
+			inputKb: MAX_RUN_INPUT_BYTES / 1024,
+			kept: KEPT,
+			queries: who ? await recentQueries(db, { who, problemId: problem.id }) : []
 		};
 	}
 	return {
@@ -172,7 +184,8 @@ export async function practicePage(
 		limits: {
 			timeMs: settings.timeLimitMs,
 			timeMode: settings.timeLimitMode,
-			memoryMb: settings.memoryLimitMb
+			memoryMb: settings.memoryLimitMb,
+			sourceKb: settings.rateLimits.sourceKb
 		},
 		languages: langs.map((l) => ({
 			id: l.id,
@@ -255,9 +268,8 @@ export async function solveRun(
 	if (!place.languages.some((l) => l.id === o.languageId))
 		return runError('Pick a language first.');
 	if (!o.source.trim()) return runError('Write or upload some code first.');
-	if (new TextEncoder().encode(o.source).byteLength > p.settings.rateLimits.sourceKb * 1024) {
-		return runError(`Source files can be at most ${p.settings.rateLimits.sourceKb} KB.`);
-	}
+	const tooBig = checkSource(o.source, p.settings);
+	if (tooBig) return runError(tooBig);
 	const samples = await loadSamples(db, p);
 	let mode: RunMode;
 	let chosen: Sample[] = [];
@@ -274,19 +286,28 @@ export async function solveRun(
 			mode = { kind: 'samples', ords: [match.ord] };
 		} else mode = { kind: 'custom', input: normal(o.input) };
 	}
-	const job = await buildRun(db, {
-		problemId: p.problem.id,
-		version: p.version.version,
-		settings: p.settings,
-		languageId: o.languageId,
-		source: o.source,
-		mode
-	});
-	if ('error' in job) return runError(job.error);
-	const out = await roomStub(env, place.room).run(place.room, job, place.who, {
-		kind: 'sample',
-		...p.settings.rateLimits.sampleRuns
-	});
+	// The source waits in R2 only while the run does. Runs are never kept.
+	const bytes = new TextEncoder().encode(o.source);
+	const source = { hash: await sha256Hex(bytes), key: runSourceKey(randomToken()) };
+	await env.FILES.put(source.key, bytes);
+	let out: RunOutcome;
+	try {
+		const job = await buildRun(db, {
+			problemId: p.problem.id,
+			version: p.version.version,
+			settings: p.settings,
+			languageId: o.languageId,
+			source,
+			mode
+		});
+		if ('error' in job) return runError(job.error);
+		out = await roomStub(env, place.room).run(place.room, job, place.who, {
+			kind: 'sample',
+			...p.settings.rateLimits.sampleRuns
+		});
+	} finally {
+		await env.FILES.delete(source.key);
+	}
 	if (!out.ok) return out;
 	if (out.response.error) return runError(`The judge couldn't run this: ${out.response.error}`);
 	const judgeProgram = p.version.kind === 'interactive' || !!p.version.programs?.checker;
@@ -346,7 +367,7 @@ export async function solveQuery(
 	if (out.response.error || !r) {
 		return runError(`The judge couldn't run this: ${out.response.error ?? 'no result'}`);
 	}
-	await logQuery(db, env.FILES, {
+	await logQuery(db, {
 		who,
 		problemId: p.problem.id,
 		version: p.version.version,

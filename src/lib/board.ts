@@ -54,6 +54,8 @@ export type Board = {
 	permanent: boolean;
 	/** True when this board hides results from the freeze on. */
 	frozen: boolean;
+	/** While the reveal runs (PLAN.md section 9.2): the cell it showed last, for a highlight. */
+	reveal?: { last: { teamId: string; problemId: string } | null };
 };
 
 /** What the live socket sends. */

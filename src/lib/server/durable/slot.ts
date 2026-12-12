@@ -133,11 +133,7 @@ export class JudgeSlot extends DurableObject<Env> {
 
 	/** Judges one job. Null means the container failed, so the job went back to the queue. */
 	private async judge(room: string, h: Handout): Promise<JudgeResponse | null> {
-		const db = getDb(this.env.DB);
-		const built = await buildRequest(db, h, async (hash) => {
-			const o = await this.env.FILES.get(blobKey(hash));
-			return o ? o.text() : null;
-		});
+		const built = await buildRequest(getDb(this.env.DB), h);
 		if ('error' in built) return judgingError(built.error);
 		const req = built.request;
 		const runMs =
@@ -146,7 +142,7 @@ export class JudgeSlot extends DurableObject<Env> {
 		const res = await this.exchange<JudgeResponse>(
 			room,
 			h,
-			built.files,
+			{ files: built.files },
 			'/judge',
 			req,
 			3 * runMs + JOB_OVERHEAD_MS,
@@ -155,6 +151,7 @@ export class JudgeSlot extends DurableObject<Env> {
 		await progress.close();
 		if (res === 'lost' || res === 'failed') return null;
 		if (res === 'too long') return judgingError('Judging took longer than the total time cap.');
+		if (res instanceof MissingFile) return judgingError(res.message);
 		if (res.missing?.length) return judgingError('The judge kept losing test files.');
 		return res;
 	}
@@ -224,7 +221,7 @@ export class JudgeSlot extends DurableObject<Env> {
 		const res = await this.exchange<RunResponse>(
 			room,
 			h,
-			job.files,
+			job,
 			'/run',
 			job.request,
 			runCapMs(job.request)
@@ -236,6 +233,8 @@ export class JudgeSlot extends DurableObject<Env> {
 		});
 		if (res === 'lost' || res === 'failed') return null;
 		if (res === 'too long') return fail('The run took too long.');
+		// The page gave up and deleted the source before the slot got to it.
+		if (res instanceof MissingFile) return fail(res.message);
 		if (res.missing?.length) return fail('The judge kept losing files.');
 		return res;
 	}
@@ -243,17 +242,18 @@ export class JudgeSlot extends DurableObject<Env> {
 	/**
 	 * Sends a job to the agent: uploads the files it lacks, posts it, and keeps the lease alive
 	 * meanwhile. "lost" means the room gave the job to another slot, "failed" that the container
-	 * failed and the job went back to the queue, "too long" that it passed `capMs`.
+	 * failed and the job went back to the queue, "too long" that it passed `capMs`. A MissingFile
+	 * means R2 lacks a file the job needs, which is no fault of the container.
 	 */
 	private async exchange<T extends { missing?: string[] }>(
 		room: string,
 		h: Handout,
-		files: string[],
+		files: Files,
 		path: string,
 		body: unknown,
 		capMs: number,
 		onEvent?: (e: JudgeEvent) => void
-	): Promise<T | 'lost' | 'failed' | 'too long'> {
+	): Promise<T | MissingFile | 'lost' | 'failed' | 'too long'> {
 		const rooms = roomStub(this.env, room);
 		const abort = new AbortController();
 		// Keep the lease alive, and stop if the room gave the job to someone else.
@@ -265,16 +265,17 @@ export class JudgeSlot extends DurableObject<Env> {
 			}
 		}, MINUTE);
 		try {
-			await this.upload(files, abort.signal);
+			await this.upload(files.files, files.keys, abort.signal);
 			let res = await this.post<T>(path, body, abort.signal, capMs, onEvent);
 			if (res.missing?.length) {
 				// The agent dropped files from its cache in between. Send them again, once.
-				await this.upload(res.missing, abort.signal);
+				await this.upload(res.missing, files.keys, abort.signal);
 				res = await this.post<T>(path, body, abort.signal, capMs, onEvent);
 			}
 			return res;
 		} catch (e) {
 			if (abort.signal.reason === 'lease lost') return 'lost';
+			if (e instanceof MissingFile) return e;
 			if ((e as { tooLong?: boolean }).tooLong) {
 				await this.stopContainer('job took too long');
 				return 'too long';
@@ -290,8 +291,15 @@ export class JudgeSlot extends DurableObject<Env> {
 		}
 	}
 
-	/** Sends the agent whatever test data and programs it doesn't have yet. */
-	private async upload(hashes: string[], signal: AbortSignal) {
+	/**
+	 * Sends the agent whatever sources, test data and programs it doesn't have yet. Files live in
+	 * R2 under their hash, unless `keys` names another key.
+	 */
+	private async upload(
+		hashes: string[],
+		keys: Record<string, string> | undefined,
+		signal: AbortSignal
+	) {
 		const res = await this.agent('/files/missing', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
@@ -301,8 +309,8 @@ export class JudgeSlot extends DurableObject<Env> {
 		if (!res.ok) throw new Error(`files/missing: ${res.status}`);
 		const { missing } = (await res.json()) as { missing: string[] };
 		for (const hash of missing) {
-			const o = await this.env.FILES.get(blobKey(hash));
-			if (!o) throw new Error(`Blob ${hash} is missing from R2`);
+			const o = await this.env.FILES.get(keys?.[hash] ?? blobKey(hash));
+			if (!o) throw new MissingFile(hash);
 			const put = await this.agent(`/files/${hash}`, {
 				method: 'PUT',
 				body: o.body,
@@ -455,6 +463,16 @@ export class JudgeSlot extends DurableObject<Env> {
 		this.loop ??= this.run().finally(() => (this.loop = null));
 		this.ctx.waitUntil(this.loop);
 		await this.ctx.storage.setAlarm(Date.now() + MINUTE);
+	}
+}
+
+/** What a job reads: hashes, and R2 keys for any not stored under their hash. */
+type Files = { files: string[]; keys?: Record<string, string> };
+
+/** R2 has no file under a hash a job needs. */
+class MissingFile extends Error {
+	constructor(hash: string) {
+		super(`A file the judge needs is missing from storage (${hash.slice(0, 12)}).`);
 	}
 }
 

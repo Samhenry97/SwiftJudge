@@ -8,6 +8,8 @@
 	const req = $derived(form && 'request' in form ? form.request : null);
 	const preview = $derived(form && 'preview' in form ? form.preview : null);
 	const created = $derived(form && 'created' in form ? form.created : null);
+	const sheet = $derived(form && 'sheet' in form ? form.sheet : null);
+	const createdRole = $derived(form && 'createdRole' in form ? form.createdRole : null);
 
 	let role = $state('');
 	let mode = $state<'one' | 'pattern' | 'csv'>('one');
@@ -36,7 +38,7 @@
 					? 'New password'
 					: `${created.length} new ${created.length === 1 ? 'login' : 'logins'}`}
 			</h2>
-			<button class="btn small" type="button" onclick={() => print()}>Print</button>
+			<button class="btn small" type="button" onclick={() => print()}>Print login cards</button>
 		</div>
 		<p class="notice">
 			Write these down or print them now. Passwords are stored scrambled, so this is the only time
@@ -53,6 +55,38 @@
 			</table>
 		</div>
 	</section>
+{/if}
+
+{#if sheet && createdRole}
+	<!-- Only on paper: one card per login, cut along the dashed lines. -->
+	<div class="sheet">
+		<p class="sheet-head">
+			{sheet.contestName}: {createdRole === 'team'
+				? 'team logins'
+				: `staff logins (${ROLE_NAMES[createdRole].toLowerCase()})`}
+		</p>
+		<div class="cards">
+			{#each sheet.cards as c (c.username)}
+				<div class="login-card">
+					<p class="c-contest">{sheet.contestName}</p>
+					{#if c.team}
+						<p class="c-team">{c.team.alias ? `${c.team.alias} · ${c.team.name}` : c.team.name}</p>
+						{#if c.team.affiliation}<p class="c-aff">{c.team.affiliation}</p>{/if}
+					{:else}
+						<p class="c-team">{ROLE_NAMES[createdRole]}</p>
+					{/if}
+					<dl>
+						<dt>Sign in at</dt>
+						<dd class="mono">{sheet.signIn}</dd>
+						<dt>Username</dt>
+						<dd class="mono big">{c.username}</dd>
+						<dt>Password</dt>
+						<dd class="mono big">{c.password}</dd>
+					</dl>
+				</div>
+			{/each}
+		</div>
+	</div>
 {/if}
 
 {#if data.roles.length}
@@ -280,23 +314,68 @@
 		gap: 0.5rem;
 		flex-wrap: nowrap;
 	}
+	.sheet {
+		display: none;
+	}
 	@media print {
-		:global(header),
-		:global(footer),
-		:global(.tabs),
-		:global(.subtabs),
 		:global(.banner),
 		h1,
 		h1 + p,
 		.create,
-		.credentials ~ *,
-		.credentials .btn,
-		.credentials .notice {
+		.credentials,
+		.sheet ~ * {
 			display: none !important;
 		}
-		.credentials {
-			border: 0;
-			box-shadow: none;
+		.sheet {
+			display: block;
+			color: #000;
+		}
+		.sheet-head {
+			font-size: 9pt;
+			margin: 0 0 4mm;
+		}
+		.cards {
+			display: grid;
+			grid-template-columns: 1fr 1fr;
+		}
+		.login-card {
+			break-inside: avoid;
+			padding: 6mm;
+			border: 1px dashed #777;
+			margin: -0.5px;
+		}
+		.login-card p {
+			margin: 0;
+		}
+		.c-contest {
+			font-size: 9pt;
+		}
+		.c-team {
+			font-size: 13pt;
+			font-weight: 700;
+			margin-top: 1mm !important;
+		}
+		.c-aff {
+			font-size: 9pt;
+		}
+		dl {
+			margin: 3mm 0 0;
+			display: grid;
+			grid-template-columns: auto 1fr;
+			gap: 1mm 4mm;
+			align-items: baseline;
+		}
+		dt {
+			font-size: 8pt;
+		}
+		dd {
+			margin: 0;
+			font-size: 9pt;
+			overflow-wrap: anywhere;
+		}
+		dd.big {
+			font-size: 13pt;
+			font-weight: 700;
 		}
 	}
 </style>

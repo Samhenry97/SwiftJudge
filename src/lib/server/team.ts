@@ -25,12 +25,13 @@ import { renderVersion } from './statement.ts';
 import { listLanguages } from './languages.ts';
 import { languageAvailable } from './judging/submit.ts';
 import { rateLimitWait } from './judging/rules.ts';
-import { queriesLeft, queryCount, recentQueries } from './judging/testbox.ts';
+import { KEPT, queriesLeft, queryCount, recentQueries } from './judging/testbox.ts';
 import { loadSamples, type SolveTarget } from './practice.ts';
 import type { Viewer } from './session.ts';
 import { clockState, contestTimeAt, problemsOpen, type ClockInput, type Phase } from '../clock.ts';
 import { asTeamSees } from '../board.ts';
 import { effectiveLimits, resolveSettings, SYSTEM_DEFAULTS } from '../settings.ts';
+import { MAX_RUN_INPUT_BYTES } from './judging/runs.ts';
 
 export type Team = typeof teams.$inferSelect;
 
@@ -183,7 +184,7 @@ export async function contestLanguages(db: Db, p: SolveTarget) {
 }
 
 /** Everything the contest problem page shows. Tags only when the contest shows them. */
-export async function problemPage(db: Db, files: R2Bucket, ctx: TeamContext, p: SolveTarget) {
+export async function problemPage(db: Db, ctx: TeamContext, p: SolveTarget) {
 	const { problem, version, settings } = p;
 	const [problemFiles, samples, langs, tagRows, mine] = await Promise.all([
 		getFiles(db, problem.id, version.version),
@@ -216,8 +217,11 @@ export async function problemPage(db: Db, files: R2Bucket, ctx: TeamContext, p: 
 		testbox = {
 			cap: settings.testbox.queryCap,
 			left: queriesLeft(settings.testbox.queryCap, used),
+			rate: settings.rateLimits.testboxQueries,
+			inputKb: MAX_RUN_INPUT_BYTES / 1024,
+			kept: KEPT,
 			penaltyMinutes: settings.testbox.queryPenaltyMinutes,
-			queries: await recentQueries(db, files, { who, problemId: problem.id })
+			queries: await recentQueries(db, { who, problemId: problem.id })
 		};
 	}
 	return {
@@ -232,7 +236,8 @@ export async function problemPage(db: Db, files: R2Bucket, ctx: TeamContext, p: 
 		limits: {
 			timeMs: settings.timeLimitMs,
 			timeMode: settings.timeLimitMode,
-			memoryMb: settings.memoryLimitMb
+			memoryMb: settings.memoryLimitMb,
+			sourceKb: settings.rateLimits.sourceKb
 		},
 		languages: langs.map((l) => ({
 			id: l.id,

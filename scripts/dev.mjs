@@ -7,10 +7,15 @@
 // Without it, everything else still runs and submissions wait in the queue. Dev checks the
 // container every few seconds and starts it again if it stops, or once the image or Docker shows up.
 import { spawn, spawnSync } from 'node:child_process';
-import { AGENT_PORT, DO_PORT, durableConfig } from './dev-config.js';
+import {
+	AGENT_PORT,
+	DO_INSPECTOR_PORT,
+	DO_PORT,
+	JUDGE_CONTAINER as CONTAINER,
+	JUDGE_IMAGE as IMAGE,
+	durableConfig
+} from './dev-config.js';
 
-const IMAGE = 'swiftjudge-judge:dev';
-const CONTAINER = 'sj-judge-dev';
 const CHECK_MS = 5000;
 
 const run = (cmd, args, env = {}) =>
@@ -92,7 +97,7 @@ const children = [
 		'--port',
 		String(DO_PORT),
 		'--inspector-port',
-		'9239'
+		String(DO_INSPECTOR_PORT)
 	]),
 	// Extra arguments go to vite, like `pnpm dev --port 5175`.
 	run('pnpm', ['exec', 'vite', 'dev', ...process.argv.slice(2)])

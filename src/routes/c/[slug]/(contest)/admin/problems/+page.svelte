@@ -17,6 +17,11 @@
 
 {#if form?.error}<p class="error" role="alert">{form.error}</p>{/if}
 {#if form?.saved}<p class="notice" role="status">{form.saved}</p>{/if}
+{#if data.stalePdf}
+	<p class="notice">
+		The printed problemset is out of date. <a href="problemset">Lock it again</a> before you print.
+	</p>
+{/if}
 
 {#if data.problems.length}
 	<div class="list">

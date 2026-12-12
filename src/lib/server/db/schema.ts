@@ -6,6 +6,7 @@
  * use them.
  */
 import { sql } from 'drizzle-orm';
+import type { Cover } from '../../cover.ts';
 import {
 	index,
 	integer,
@@ -91,6 +92,13 @@ export const contests = sqliteTable(
 		unfrozenAt: integer(),
 		/** When an admin showed real names on a masked board (section 9.4). */
 		namesShownAt: integer(),
+		/**
+		 * The reveal in progress (section 9.2): the cells shown so far, as `teamId/problemId`, and the
+		 * last one, which the board highlights. Null when no reveal is running.
+		 */
+		reveal: text({ mode: 'json' }).$type<{ cells: string[]; last: string | null }>(),
+		/** Problemset cover options (PLAN.md section 12). Null means the defaults. */
+		cover: text({ mode: 'json' }).$type<Partial<Cover>>(),
 		/** Contest logins stop working once a contest is closed. */
 		state: text({ enum: ['setup', 'ready', 'closed'] })
 			.notNull()
@@ -688,6 +696,9 @@ export const testboxQueries = sqliteTable(
 		version: integer().notNull(),
 		inputBytes: integer().notNull(),
 		outputBytes: integer().notNull(),
+		/** The first 4 KB of the input and output. Null once the query is no longer kept. */
+		input: text(),
+		output: text(),
 		/** Empty when the program ran cleanly, else what went wrong, like "TLE". */
 		verdict: text().notNull().default(''),
 		timeMs: integer().notNull().default(0),
@@ -699,6 +710,20 @@ export const testboxQueries = sqliteTable(
 		index('testbox_queries_team').on(t.contestId, t.teamId, t.problemId),
 		index('testbox_queries_account').on(t.accountId, t.problemId)
 	]
+);
+
+/** Queries sent per asker and problem, for the query cap. Never goes down when old queries go. */
+export const testboxCounts = sqliteTable(
+	'testbox_counts',
+	{
+		/** "team:<id>" or "account:<id>". */
+		asker: text().notNull(),
+		problemId: text()
+			.notNull()
+			.references(() => problems.id),
+		count: integer().notNull().default(0)
+	},
+	(t) => [primaryKey({ columns: [t.asker, t.problemId] })]
 );
 
 // ---------------------------------------------------------------------------------------------
@@ -750,4 +775,95 @@ export const announcements = sqliteTable(
 		at: now()
 	},
 	(t) => [index('announcements_contest').on(t.contestId, t.at)]
+);
+
+// ---------------------------------------------------------------------------------------------
+// Step 9: contest day extras (PLAN.md sections 11, 12 and 14).
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * One balloon per team and problem, made when the team first solves it (PLAN.md section 11). The
+ * contest room keeps these in step with the board, so an overturned Accepted marks its balloon
+ * revoked, and a runner who already delivered it takes it back.
+ */
+export const balloons = sqliteTable(
+	'balloons',
+	{
+		id: text().primaryKey(),
+		contestId: text()
+			.notNull()
+			.references(() => contests.id),
+		teamId: text()
+			.notNull()
+			.references(() => teams.id),
+		problemId: text()
+			.notNull()
+			.references(() => problems.id),
+		/** The first official solve of the problem in the contest. */
+		firstSolve: integer({ mode: 'boolean' }).notNull().default(false),
+		/** Account or contest login ID of the runner who has it. */
+		claimedBy: text(),
+		claimedByName: text(),
+		claimedAt: integer(),
+		deliveredAt: integer(),
+		/** The solve went away (an override or rejudge). */
+		revokedAt: integer(),
+		/** A runner took back a revoked balloon that was already delivered. */
+		returnedAt: integer(),
+		createdAt: now()
+	},
+	(t) => [
+		uniqueIndex('balloons_cell').on(t.contestId, t.teamId, t.problemId),
+		index('balloons_contest').on(t.contestId, t.createdAt)
+	]
+);
+
+/**
+ * A printed problemset (PLAN.md section 12): the PDF in R2 and the problem versions it shows.
+ * The newest lock for a contest and division is the current one.
+ */
+export const problemsetLocks = sqliteTable(
+	'problemset_locks',
+	{
+		id: text().primaryKey(),
+		contestId: text()
+			.notNull()
+			.references(() => contests.id),
+		/** Null for the problemset with every problem. */
+		divisionId: text().references(() => divisions.id),
+		pdfKey: text().notNull(),
+		pdfSize: integer().notNull(),
+		/** Each problem's letter, version and when that version last changed. */
+		versions: text({ mode: 'json' })
+			.notNull()
+			.$type<{ problemId: string; letter: string; version: number; updatedAt: number | null }[]>(),
+		/** The cover and sponsors it printed, hashed, so a change marks the PDF out of date. */
+		coverHash: text(),
+		lockedBy: text().notNull(),
+		lockedByName: text().notNull(),
+		lockedAt: now()
+	},
+	(t) => [index('problemset_locks_contest').on(t.contestId, t.divisionId, t.lockedAt)]
+);
+
+/**
+ * A contest's sponsors, in `position` order, for the problemset cover, the projector and printed
+ * standings. Logos live in R2 under `logos/<sha256>`, shared by every row with the same picture.
+ */
+export const sponsors = sqliteTable(
+	'sponsors',
+	{
+		id: text().primaryKey(),
+		contestId: text()
+			.notNull()
+			.references(() => contests.id),
+		name: text().notNull(),
+		url: text(),
+		logoKey: text().notNull(),
+		/** Prints bigger, for a headline sponsor. */
+		large: integer({ mode: 'boolean' }).notNull().default(false),
+		position: integer().notNull(),
+		createdAt: now()
+	},
+	(t) => [index('sponsors_contest').on(t.contestId, t.position)]
 );

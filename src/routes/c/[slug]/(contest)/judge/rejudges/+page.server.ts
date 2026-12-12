@@ -14,6 +14,7 @@ import { contestProblemList } from '#lib/server/problems.ts';
 import { problemName } from '#lib/letters.ts';
 import { boardChanged } from '#lib/server/live-views.ts';
 import { field } from '#lib/server/forms.ts';
+import { rejudgeBoardChanges } from '#lib/server/rejudge-board.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async (event) => {
@@ -47,6 +48,13 @@ export const load: PageServerLoad = async (event) => {
 				)
 		: [];
 	const names = new Map(problems.map((p) => [p.id, p.name]));
+	// Previews with verdict changes also show how the board would move.
+	const withChanges = ready.filter((id) => changes.some((c) => c.rejudgeId === id));
+	const moves = new Map(
+		await Promise.all(
+			withChanges.map(async (id) => [id, await rejudgeBoardChanges(db, contest.id, id)] as const)
+		)
+	);
 	return {
 		rejudges: list.map((r) => ({
 			id: r.id,
@@ -61,7 +69,8 @@ export const load: PageServerLoad = async (event) => {
 			createdAt: r.createdAt,
 			changes: changes
 				.filter((c) => c.rejudgeId === r.id)
-				.map((c) => ({ ...c, problem: names.get(c.problemId) ?? '?' }))
+				.map((c) => ({ ...c, problem: names.get(c.problemId) ?? '?' })),
+			moves: moves.get(r.id) ?? []
 		})),
 		problems
 	};

@@ -6,6 +6,7 @@
 	 */
 	import { enhance } from '$app/forms';
 	import { onMount, type ComponentProps, type Snippet } from 'svelte';
+	import { formatSize } from '#lib/format.ts';
 	import CodeEditor from '../CodeEditor.svelte';
 	import RunResults from './RunResults.svelte';
 
@@ -27,8 +28,11 @@
 		storageKey: string;
 		/** The page's action result. */
 		form: Record<string, unknown> | null | undefined;
-		/** The problem's own limits, so a language's limits only show when they differ. */
-		limits: { timeMs: number; memoryMb: number };
+		/**
+		 * The problem's own limits, so a language's limits only show when they differ, and the
+		 * largest source file.
+		 */
+		limits: { timeMs: number; memoryMb: number; sourceKb: number };
 		/** Shown under Submit: the result of the latest submission. */
 		result?: Snippet;
 	};
@@ -53,6 +57,11 @@
 	let inputOpen = $state(true);
 
 	const lang = $derived(languages.find((l) => l.id === language));
+	const maxBytes = $derived(limits.sourceKb * 1024);
+	const bytes = $derived(new TextEncoder().encode(source).byteLength);
+	const tooBig = $derived(bytes > maxBytes);
+	/** Set when the code is too big to keep in this browser. */
+	let unsaved = $state(false);
 	const codeKey = (id: string) => `sj:code:${storageKey}:${id}`;
 
 	onMount(() => {
@@ -75,20 +84,35 @@
 		localStorage.setItem('sj:input-open', inputOpen ? '1' : '0');
 	}
 
+	/**
+	 * Keeps a draft in this browser. Browsers hold about 5 MB per site, so drafts over KEEP_CHARS
+	 * aren't kept, and neither is one the browser turns down.
+	 */
+	const KEEP_CHARS = 1024 * 1024;
+	function keep(key: string, text: string) {
+		try {
+			if (!text) localStorage.removeItem(key);
+			else if (text.length > KEEP_CHARS) {
+				localStorage.removeItem(key);
+				return false;
+			} else localStorage.setItem(key, text);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
 	// Save as you type, so a reload or a switch of language doesn't lose work.
 	$effect(() => {
 		if (!language) return;
 		const key = codeKey(language);
 		const text = source;
-		const t = setTimeout(() => {
-			if (text) localStorage.setItem(key, text);
-			else localStorage.removeItem(key);
-		}, 400);
+		const t = setTimeout(() => (unsaved = !keep(key, text)), 400);
 		return () => clearTimeout(t);
 	});
 
 	function switchLanguage(next: string) {
-		if (source) localStorage.setItem(codeKey(language), source);
+		if (source) keep(codeKey(language), source);
 		language = next;
 		localStorage.setItem('sj:lang', next);
 		source = localStorage.getItem(codeKey(next)) ?? source;
@@ -100,8 +124,8 @@
 		el.value = '';
 		uploadError = '';
 		if (!file) return;
-		if (file.size > 256 * 1024) {
-			uploadError = 'That file is over 256 KB.';
+		if (file.size > maxBytes) {
+			uploadError = `That file is over ${formatSize(maxBytes)}.`;
 			return;
 		}
 		const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
@@ -207,6 +231,10 @@
 	</div>
 	{#if uploadError}<p class="error" role="alert">{uploadError}</p>{/if}
 	<CodeEditor bind:value={source} mode={lang?.editorMode ?? ''} name="source" />
+	<p class="size small" class:over={tooBig}>
+		{#if unsaved}<span>Code this big isn't saved in your browser.</span>{/if}
+		<span class="num">{formatSize(bytes)} of {formatSize(maxBytes)}</span>
+	</p>
 
 	<div class="row actions">
 		<button
@@ -214,7 +242,7 @@
 			formaction="?/run"
 			name="which"
 			value="input"
-			disabled={!!busy || !!runWait || !source.trim()}
+			disabled={!!busy || !!runWait || !source.trim() || tooBig}
 			title={picked >= 0 ? `Run on sample ${picked + 1}` : 'Run on your input'}
 		>
 			{#if busy === 'run'}Running...
@@ -227,13 +255,16 @@
 				formaction="?/run"
 				name="which"
 				value="all"
-				disabled={!!busy || !!runWait || !source.trim()}
+				disabled={!!busy || !!runWait || !source.trim() || tooBig}
 			>
 				Run all samples
 			</button>
 		{/if}
 		{#if busy && slow}<span class="dim small" role="status">Starting a judge...</span>{/if}
-		<button class="btn primary submit" disabled={!!busy || !!submitWait || !source.trim()}>
+		<button
+			class="btn primary submit"
+			disabled={!!busy || !!submitWait || !source.trim() || tooBig}
+		>
 			{#if busy === 'submit'}Submitting...
 			{:else if submitWait}Submit again in {clock(submitWait)}
 			{:else}Submit{/if}
@@ -358,6 +389,16 @@
 		opacity: 1;
 		visibility: visible;
 		transition-delay: 150ms, 0s;
+	}
+	.size {
+		display: flex;
+		justify-content: flex-end;
+		gap: 0.75rem;
+		margin: 0.3rem 0 0;
+		color: var(--text-dim);
+	}
+	.size.over {
+		color: var(--danger);
 	}
 	.actions {
 		gap: 0.5rem;

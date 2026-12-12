@@ -1,7 +1,7 @@
 import { error, fail } from '@sveltejs/kit';
 import { env } from 'cloudflare:workers';
 import { putBlob } from '#lib/server/blobs.ts';
-import { field } from '#lib/server/forms.ts';
+import { field, sourceField } from '#lib/server/forms.ts';
 import { createSubmission } from '#lib/server/judging/submit.ts';
 import { pokeRoom } from '#lib/server/judging/stubs.ts';
 import { boardChanged } from '#lib/server/live-views.ts';
@@ -17,7 +17,7 @@ import {
 } from '#lib/server/team.ts';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
-/** Source files and inputs come from forms, capped well above any limit we check later. */
+/** Inputs come from forms, capped well above any limit we check later. */
 const MAX_FIELD = 1024 * 1024;
 
 export const load: PageServerLoad = async (event) => {
@@ -28,7 +28,7 @@ export const load: PageServerLoad = async (event) => {
 		letter: p.letter,
 		index: p.index,
 		isTeam: !!ctx.team,
-		...(await problemPage(event.locals.db, env.FILES, ctx, p))
+		...(await problemPage(event.locals.db, ctx, p))
 	};
 };
 
@@ -64,7 +64,7 @@ export const actions: Actions = {
 				teamId: t.ctx.team.id,
 				problemId: t.p.problem.id,
 				languageId: field(form, 'language', 40),
-				source: field(form, 'source', MAX_FIELD)
+				source: sourceField(form)
 			}
 		);
 		if (!res.ok) return fail(400, { error: res.error, retryAfterS: res.retryAfterS });
@@ -80,7 +80,7 @@ export const actions: Actions = {
 		const which = field(form, 'which', 20);
 		const out = await solveRun(event.locals.db, env, t.p, t.place, {
 			languageId: field(form, 'language', 40),
-			source: field(form, 'source', MAX_FIELD),
+			source: sourceField(form),
 			input: which === 'input' ? field(form, 'input', MAX_FIELD) : null,
 			sample: which === 'all' ? null : Number(which) || null
 		});

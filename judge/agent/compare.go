@@ -19,38 +19,89 @@ func isSpace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
 }
 
-// tokens splits on ASCII whitespace only. Every other byte, UTF-8 or not, stays in its token.
-func tokens(b []byte) [][]byte {
-	var out [][]byte
-	i := 0
-	for i < len(b) {
-		for i < len(b) && isSpace(b[i]) {
-			i++
-		}
-		start := i
-		for i < len(b) && !isSpace(b[i]) {
-			i++
-		}
-		if i > start {
-			out = append(out, b[start:i])
-		}
-	}
-	return out
+// A tokenizer walks the tokens of b without collecting them. Tokens split on ASCII whitespace
+// only. Every other byte, UTF-8 or not, stays in its token. Outputs can be 64 MB of one-byte
+// tokens, and a slice of them would take 24 bytes each, enough to run the agent out of memory.
+type tokenizer struct {
+	b []byte
+	i int
 }
 
-// normalizeLines turns CRLF and lone CR into LF, strips trailing spaces and tabs from each line,
-// and drops trailing blank lines.
-func normalizeLines(b []byte) [][]byte {
-	b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
-	b = bytes.ReplaceAll(b, []byte("\r"), []byte("\n"))
-	lines := bytes.Split(b, []byte("\n"))
-	for i, l := range lines {
-		lines[i] = bytes.TrimRight(l, " \t\v\f")
+// next returns the next token, or nil at the end.
+func (t *tokenizer) next() []byte {
+	for t.i < len(t.b) && isSpace(t.b[t.i]) {
+		t.i++
 	}
-	for len(lines) > 0 && len(lines[len(lines)-1]) == 0 {
-		lines = lines[:len(lines)-1]
+	start := t.i
+	for t.i < len(t.b) && !isSpace(t.b[t.i]) {
+		t.i++
 	}
-	return lines
+	if t.i == start {
+		return nil
+	}
+	return t.b[start:t.i]
+}
+
+// space returns the whitespace run before the next token.
+func (t *tokenizer) space() []byte {
+	start := t.i
+	for t.i < len(t.b) && isSpace(t.b[t.i]) {
+		t.i++
+	}
+	return t.b[start:t.i]
+}
+
+func countTokens(b []byte) int {
+	t, n := tokenizer{b: b}, 0
+	for t.next() != nil {
+		n++
+	}
+	return n
+}
+
+// A lineReader walks lines without collecting them. Raw mode splits on LF only, like
+// bytes.Split. Normal mode treats CRLF and lone CR as LF, strips trailing spaces and tabs from
+// each line, and drops trailing blank lines.
+type lineReader struct {
+	b      []byte
+	i      int
+	normal bool
+	done   bool
+}
+
+func rawLines(b []byte) *lineReader { return &lineReader{b: b} }
+
+func normalLines(b []byte) *lineReader {
+	// Trailing blank lines, and the last line's trailing spaces, are all whitespace.
+	end := len(b)
+	for end > 0 && isSpace(b[end-1]) {
+		end--
+	}
+	return &lineReader{b: b[:end], normal: true, done: end == 0}
+}
+
+// next returns the next line and whether there was one.
+func (r *lineReader) next() ([]byte, bool) {
+	if r.done {
+		return nil, false
+	}
+	start := r.i
+	for r.i < len(r.b) && r.b[r.i] != '\n' && !(r.normal && r.b[r.i] == '\r') {
+		r.i++
+	}
+	line := r.b[start:r.i]
+	if r.i == len(r.b) {
+		r.done = true
+	} else {
+		if r.b[r.i] == '\r' && r.i+1 < len(r.b) && r.b[r.i+1] == '\n' {
+			r.i++
+		}
+		r.i++
+	}
+	if r.normal {
+		line = bytes.TrimRight(line, " \t\v\f")
+	}
+	return line, true
 }
 
 type tokenEq func(want, got []byte) bool
@@ -85,80 +136,75 @@ func floatToken(abs, rel *float64) tokenEq {
 	}
 }
 
-func tokensEqual(want, got [][]byte, eq tokenEq) bool {
-	if len(want) != len(got) {
-		return false
-	}
-	for i := range want {
-		if !eq(want[i], got[i]) {
+func tokensEqual(want, got []byte, eq tokenEq) bool {
+	w, g := tokenizer{b: want}, tokenizer{b: got}
+	for {
+		a, b := w.next(), g.next()
+		if a == nil || b == nil {
+			return a == nil && b == nil
+		}
+		if !eq(a, b) {
 			return false
 		}
 	}
-	return true
 }
 
-func linesEqual(want, got [][]byte, eq tokenEq, exactLines bool) bool {
-	if len(want) != len(got) {
-		return false
-	}
-	for i := range want {
+func linesEqual(want, got *lineReader, eq tokenEq, exactLines bool) bool {
+	for {
+		a, okA := want.next()
+		b, okB := got.next()
+		if !okA || !okB {
+			return okA == okB
+		}
 		if exactLines {
-			if !bytes.Equal(want[i], got[i]) {
+			if !bytes.Equal(a, b) {
 				return false
 			}
-			continue
-		}
-		if !tokensEqual(tokens(want[i]), tokens(got[i]), eq) {
-			return false
-		}
-		// Inside a line, float mode only forgives the numbers, not the spacing.
-		if !sameSpacing(want[i], got[i]) {
+		} else if !sameLine(a, b, eq) {
 			return false
 		}
 	}
-	return true
 }
 
-// sameSpacing checks the whitespace runs between tokens are identical.
-func sameSpacing(a, b []byte) bool {
-	return bytes.Equal(spacing(a), spacing(b))
-}
-
-func spacing(b []byte) []byte {
-	// Each token becomes one 'x', and whitespace stays as it is.
-	var out []byte
-	prevSpace := true
-	for _, c := range b {
-		if isSpace(c) {
-			out = append(out, c)
-			prevSpace = true
-		} else if prevSpace {
-			out = append(out, 'x')
-			prevSpace = false
+// sameLine checks the tokens match and the whitespace between them is identical. Inside a line,
+// float mode only forgives the numbers, not the spacing.
+func sameLine(want, got []byte, eq tokenEq) bool {
+	w, g := tokenizer{b: want}, tokenizer{b: got}
+	for {
+		if !bytes.Equal(w.space(), g.space()) {
+			return false
+		}
+		a, b := w.next(), g.next()
+		if a == nil || b == nil {
+			return a == nil && b == nil
+		}
+		if !eq(a, b) {
+			return false
 		}
 	}
-	return out
 }
 
 // subsequence reports whether want appears in order inside got, with at least one extra token
 // that has a letter in it. That's the shape of a leftover prompt or a debug line. Extra numbers
 // alone usually mean a wrong answer, so they don't count.
-func subsequence(want, got [][]byte, eq tokenEq) bool {
-	if len(want) == 0 || len(got) <= len(want) {
+func subsequence(want, got []byte, eq tokenEq) bool {
+	nw := countTokens(want)
+	if nw == 0 || countTokens(got) <= nw {
 		return false
 	}
-	j := 0
+	w, g := tokenizer{b: want}, tokenizer{b: got}
+	next := w.next()
 	extraText := false
-	for _, g := range got {
-		if j < len(want) && eq(want[j], g) {
-			j++
+	for t := g.next(); t != nil; t = g.next() {
+		if next != nil && eq(next, t) {
+			next = w.next()
 			continue
 		}
-		if hasLetter(g) {
+		if hasLetter(t) {
 			extraText = true
 		}
 	}
-	return j == len(want) && extraText
+	return next == nil && extraText
 }
 
 func hasLetter(b []byte) bool {
@@ -184,14 +230,13 @@ func Compare(want, got []byte, c Comparison) CompareResult {
 	}
 
 	// 1b. With float tolerance, the same layout with numbers within the tolerance.
-	if useFloat && linesEqual(bytes.Split(want, []byte("\n")), bytes.Split(got, []byte("\n")), eq, false) {
+	if useFloat && linesEqual(rawLines(want), rawLines(got), eq, false) {
 		return CompareResult{Verdict: "AC"}
 	}
 
 	// 2. Same after normalising line endings, trailing spaces and trailing blank lines. With float
 	// tolerance, numbers on each line may differ within it.
-	wl, gl := normalizeLines(want), normalizeLines(got)
-	if linesEqual(wl, gl, eq, !useFloat) {
+	if linesEqual(normalLines(want), normalLines(got), eq, !useFloat) {
 		if c.LenientWhitespace {
 			return CompareResult{Verdict: "AC"}
 		}
@@ -199,13 +244,12 @@ func Compare(want, got []byte, c Comparison) CompareResult {
 	}
 
 	// 3. Same tokens once all whitespace is collapsed.
-	wt, gt := tokens(want), tokens(got)
-	if tokensEqual(wt, gt, eq) {
+	if tokensEqual(want, got, eq) {
 		return CompareResult{Verdict: "PE", Message: "Right tokens, different whitespace."}
 	}
 
 	// 4. The expected tokens in order, with extra text around them.
-	if subsequence(wt, gt, eq) {
+	if subsequence(want, got, eq) {
 		return CompareResult{
 			Verdict:   "PE",
 			ForceHold: true,
@@ -214,19 +258,25 @@ func Compare(want, got []byte, c Comparison) CompareResult {
 	}
 
 	// 5. Anything else.
-	return CompareResult{Verdict: "WA", Message: firstDifference(wt, gt, eq)}
+	return CompareResult{Verdict: "WA", Message: firstDifference(want, got, eq)}
 }
 
-func firstDifference(want, got [][]byte, eq tokenEq) string {
-	for i := 0; i < len(want) && i < len(got); i++ {
-		if !eq(want[i], got[i]) {
-			return "Token " + strconv.Itoa(i+1) + ": expected " + quote(want[i]) + ", got " + quote(got[i]) + "."
+func firstDifference(want, got []byte, eq tokenEq) string {
+	w, g := tokenizer{b: want}, tokenizer{b: got}
+	for i := 1; ; i++ {
+		a, b := w.next(), g.next()
+		if a == nil || b == nil {
+			break
+		}
+		if !eq(a, b) {
+			return "Token " + strconv.Itoa(i) + ": expected " + quote(a) + ", got " + quote(b) + "."
 		}
 	}
-	if len(got) < len(want) {
-		return "Output ends after " + strconv.Itoa(len(got)) + " tokens. Expected " + strconv.Itoa(len(want)) + "."
+	nw, ng := countTokens(want), countTokens(got)
+	if ng < nw {
+		return "Output ends after " + strconv.Itoa(ng) + " tokens. Expected " + strconv.Itoa(nw) + "."
 	}
-	return "Output has " + strconv.Itoa(len(got)) + " tokens. Expected " + strconv.Itoa(len(want)) + "."
+	return "Output has " + strconv.Itoa(ng) + " tokens. Expected " + strconv.Itoa(nw) + "."
 }
 
 func quote(b []byte) string {

@@ -2,8 +2,8 @@
  * Staff test runs: a solution judged against a problem version without recording a submission.
  * Nothing goes in D1, so a test run never locks a version, enters the audit log or touches a
  * board. The practice room keeps each run in its own storage, with failing output in R2 under
- * `testruns/<id>/`, and deletes both after TEST_RUN_TTL_MS. No I/O here, so the rules are easy to
- * test.
+ * `testruns/<id>/`, and deletes both after TEST_RUN_TTL_MS. The source is a blob, like a kept
+ * solution's, so the room only holds its hash. No I/O here, so the rules are easy to test.
  */
 import { PRIORITY, testJobKey, type Job } from './queue.ts';
 import type { Stored } from './results.ts';
@@ -19,7 +19,9 @@ export type TestRunSpec = {
 	problemId: string;
 	version: number;
 	languageId: string;
-	source: string;
+	/** The source, in R2 under its hash (blobs.ts). */
+	sourceHash: string;
+	sourceSize: number;
 	/** What the page shows, like a solution's name or "Pasted code". */
 	label: string;
 	/** Set when the run is one of the problem's kept solutions. */
@@ -39,8 +41,8 @@ export type TestRun = TestRunSpec & {
 	result: Stored | null;
 };
 
-/** What the page lists: everything except the source. */
-export type TestRunSummary = Omit<TestRun, 'source' | 'result'> & {
+/** What the page lists: everything but the result. */
+export type TestRunSummary = Omit<TestRun, 'result'> & {
 	verdict: string | null;
 	timeMs: number | null;
 };
@@ -59,7 +61,7 @@ export const testRunJob = (run: TestRun): Job => ({
 });
 
 export const summarize = (run: TestRun): TestRunSummary => {
-	const { source: _source, result, ...rest } = run;
+	const { result, ...rest } = run;
 	return { ...rest, verdict: result?.verdict ?? null, timeMs: result?.timeMs ?? null };
 };
 

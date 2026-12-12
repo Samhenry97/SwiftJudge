@@ -2,6 +2,7 @@
  * Solutions kept with a problem, and the verdict each should get. The folder names follow the
  * Kattis package format's `submissions/` directory. Safe to import in the browser.
  */
+import { MAX_SOURCE_KB } from './settings.ts';
 import type { Verdict } from './verdicts.ts';
 
 /** Package folder for each expected verdict. */
@@ -30,5 +31,5 @@ export function verdictForFolder(folder: string): ExpectedVerdict | null {
 	return null;
 }
 
-/** Most solutions are a few KB. This keeps a stray binary or data file out. */
-export const MAX_SOLUTION_BYTES = 256 * 1024;
+/** As big as any contest lets a source file be. */
+export const MAX_SOLUTION_BYTES = MAX_SOURCE_KB * 1024;

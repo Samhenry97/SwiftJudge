@@ -17,7 +17,8 @@ const run = (over: Partial<TestRun> = {}): TestRun => ({
 	problemId: 'P',
 	version: 2,
 	languageId: 'python3',
-	source: 'print(1)',
+	sourceHash: 'a'.repeat(64),
+	sourceSize: 8,
 	label: 'Pasted code',
 	solutionId: null,
 	expected: null,
@@ -65,9 +66,9 @@ describe('test runs', () => {
 		expect(isExpired(run(), 1000 + TEST_RUN_TTL_MS)).toBe(true);
 	});
 
-	it('list without their source', () => {
+	it('list without their result', () => {
 		const s = summarize(run({ state: 'done', result: stored([{ timeMs: 5 }]) }));
-		expect('source' in s).toBe(false);
+		expect('result' in s).toBe(false);
 		expect(s.verdict).toBe('AC');
 	});
 

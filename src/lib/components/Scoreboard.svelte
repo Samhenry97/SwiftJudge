@@ -29,6 +29,31 @@
 			(clock.phase === 'over' || (clock.elapsedMs ?? 0) >= clock.freezeAtMs)
 	);
 
+	const last = $derived(board.reveal?.last ?? null);
+
+	// Rows slide to their new places when the order changes, which matters most in the reveal.
+	let body = $state<HTMLElement>();
+	let tops = new Map<string, number>();
+	const rowEls = () => [...(body?.querySelectorAll<HTMLElement>('tr[data-team]') ?? [])];
+	$effect.pre(() => {
+		void rows;
+		tops = new Map(rowEls().map((el) => [el.dataset.team!, el.getBoundingClientRect().top]));
+	});
+	$effect(() => {
+		void rows;
+		if (!tops.size || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+		for (const el of rowEls()) {
+			const before = tops.get(el.dataset.team!);
+			if (before === undefined) continue;
+			const dy = before - el.getBoundingClientRect().top;
+			if (Math.abs(dy) < 2) continue;
+			el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], {
+				duration: 800,
+				easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)'
+			});
+		}
+	});
+
 	function cellText(c: Cell | undefined) {
 		if (!c) return { mark: '', sub: '', label: 'No submissions', kind: 'none' };
 		const tries = (n: number) => `${n} ${n === 1 ? 'try' : 'tries'}`;
@@ -82,14 +107,19 @@
 					{/each}
 				</tr>
 			</thead>
-			<tbody>
+			<tbody bind:this={body}>
 				{#each rows as r, i (r.teamId)}
 					{#if r.unofficial && !rows[i - 1]?.unofficial}
 						<tr class="divider">
 							<th colspan={4 + problems.length} scope="rowgroup">Unofficial</th>
 						</tr>
 					{/if}
-					<tr class:self={r.teamId === selfTeamId} class:unofficial={r.unofficial}>
+					<tr
+						class:self={r.teamId === selfTeamId}
+						class:unofficial={r.unofficial}
+						class:focus={last?.teamId === r.teamId}
+						data-team={r.teamId}
+					>
 						<td class="rank num">{rankOf(r)}</td>
 						<th class="team" scope="row">
 							<span class="name">{r.name}</span>
@@ -103,7 +133,12 @@
 						<td class="num num-col">{r.penalty}</td>
 						{#each problems as p (p.id)}
 							{@const t = cellText(r.cells[p.id])}
-							<td class="cell {t.kind}" aria-label="{p.letter}: {t.label}" title={t.label}>
+							<td
+								class="cell {t.kind}"
+								class:revealed={last?.teamId === r.teamId && last.problemId === p.id}
+								aria-label="{p.letter}: {t.label}"
+								title={t.label}
+							>
 								{#if t.mark}
 									<span class="mark num">{t.mark}</span>
 									{#if t.sub}<span class="sub num">{t.sub}</span>{/if}
@@ -279,6 +314,16 @@
 			color-mix(in srgb, var(--accent) 14%, transparent),
 			color-mix(in srgb, var(--accent) 14%, transparent)
 		);
+	}
+	/* The reveal: the team being revealed, and the cell it just showed. */
+	tr.focus > * {
+		background-image: linear-gradient(
+			color-mix(in srgb, var(--sun) 16%, transparent),
+			color-mix(in srgb, var(--sun) 16%, transparent)
+		);
+	}
+	.cell.revealed {
+		box-shadow: inset 0 0 0 3px var(--sun);
 	}
 	.empty {
 		text-align: center;

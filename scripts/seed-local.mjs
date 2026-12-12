@@ -72,6 +72,9 @@ sql.push(`DELETE FROM verdict_changes WHERE ${contestWhere};`);
 sql.push(`DELETE FROM submissions WHERE ${contestWhere};`);
 sql.push(`DELETE FROM testbox_queries WHERE ${contestWhere};`);
 sql.push(
+	`DELETE FROM testbox_counts WHERE asker IN (SELECT 'team:' || id FROM teams WHERE ${contestWhere});`
+);
+sql.push(
 	`DELETE FROM sessions WHERE contest_login_id IN (SELECT id FROM contest_logins WHERE ${contestWhere});`
 );
 sql.push(`DELETE FROM teams WHERE ${contestWhere};`);
@@ -93,6 +96,7 @@ function problem({ id, slug, title, kind, statement, tests, programs = {}, diffi
 	// Other local contests may use the seed problems too.
 	sql.push(`DELETE FROM contest_problems WHERE problem_id = ${q(id)};`);
 	sql.push(`DELETE FROM testbox_queries WHERE problem_id = ${q(id)};`);
+	sql.push(`DELETE FROM testbox_counts WHERE problem_id = ${q(id)};`);
 	sql.push(`DELETE FROM problems WHERE id = ${q(id)};`);
 	sql.push(
 		`INSERT INTO problems (id, slug, visibility, created_by, current_version, difficulty, archive_version, archived_at) VALUES (${q(id)}, ${q(slug)}, 'archive', ${q(ACCOUNT)}, 1, ${difficulty}, 1, ${now});`
