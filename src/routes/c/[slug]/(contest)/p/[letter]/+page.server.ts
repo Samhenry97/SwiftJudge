@@ -4,6 +4,7 @@ import { putBlob } from '#lib/server/blobs.ts';
 import { field, sourceField } from '#lib/server/forms.ts';
 import { createSubmission } from '#lib/server/judging/submit.ts';
 import { pokeRoom } from '#lib/server/judging/stubs.ts';
+import { editHref } from '#lib/server/problems.ts';
 import { boardChanged } from '#lib/server/live-views.ts';
 import { messageForTeam, solveQuery, solveRun, type RunPlace } from '#lib/server/practice.ts';
 import {
@@ -28,6 +29,7 @@ export const load: PageServerLoad = async (event) => {
 		letter: p.letter,
 		index: p.index,
 		isTeam: !!ctx.team,
+		editHref: await editHref(event.locals.db, event.locals.viewer, p.problem),
 		...(await problemPage(event.locals.db, ctx, p))
 	};
 };

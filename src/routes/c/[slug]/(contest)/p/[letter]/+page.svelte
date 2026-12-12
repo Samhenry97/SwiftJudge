@@ -5,6 +5,7 @@
 	import SampleList from '#lib/components/solve/SampleList.svelte';
 	import SolvePanel from '#lib/components/solve/SolvePanel.svelte';
 	import ProblemAbout from '#lib/components/solve/ProblemAbout.svelte';
+	import EditLink from '#lib/components/solve/EditLink.svelte';
 	import ProblemFacts from '#lib/components/solve/ProblemFacts.svelte';
 	import SolveSplit from '#lib/components/solve/SolveSplit.svelte';
 	import ResultCard, { type LiveState } from '#lib/components/solve/ResultCard.svelte';
@@ -62,6 +63,7 @@
 		<h1>
 			<ProblemLetter letter={data.letter} index={data.index} size="lg" />
 			{p.title}
+			{#if data.editHref}<EditLink href={data.editHref} />{/if}
 		</h1>
 		<ProblemFacts
 			timeMs={data.limits.timeMs}

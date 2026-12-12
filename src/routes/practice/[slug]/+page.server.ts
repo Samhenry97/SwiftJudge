@@ -6,6 +6,7 @@ import { putBlob } from '#lib/server/blobs.ts';
 import { field, sourceField } from '#lib/server/forms.ts';
 import { createPracticeSubmission } from '#lib/server/judging/submit.ts';
 import { pokeRoom } from '#lib/server/judging/stubs.ts';
+import { editHref } from '#lib/server/problems.ts';
 import {
 	loadPracticeProblem,
 	practicePage,
@@ -34,6 +35,7 @@ export const load: PageServerLoad = async (event) => {
 	}
 	return {
 		...(await practicePage(db, p, accountId, showTags)),
+		editHref: await editHref(db, v, p.problem),
 		signedIn: !!accountId,
 		contestLogin: v?.kind === 'login'
 	};

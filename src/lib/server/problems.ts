@@ -629,3 +629,17 @@ export async function hiddenByContest(db: Db, problemId: string): Promise<boolea
 		.limit(1);
 	return !!r && Number(r.hidden) === 1;
 }
+
+/**
+ * The editor link for a problem page, or null when the viewer can't edit it. Checked here on
+ * the server, so teams and the audience never get the field.
+ */
+export async function editHref(
+	db: Db,
+	viewer: Viewer | null,
+	problem: Pick<Problem, 'id' | 'slug' | 'visibility'>
+) {
+	if (!viewer) return null;
+	const access = await problemAccess(db, viewer, problem);
+	return access.canEdit ? `/problems/${problem.slug}` : null;
+}

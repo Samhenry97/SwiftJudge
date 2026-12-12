@@ -3,6 +3,7 @@
 	import Statement from '#lib/components/Statement.svelte';
 	import VerdictTag from '#lib/components/VerdictTag.svelte';
 	import ProblemAbout from '#lib/components/solve/ProblemAbout.svelte';
+	import EditLink from '#lib/components/solve/EditLink.svelte';
 	import ProblemFacts from '#lib/components/solve/ProblemFacts.svelte';
 	import SolveSplit from '#lib/components/solve/SolveSplit.svelte';
 	import ResultCard from '#lib/components/solve/ResultCard.svelte';
@@ -32,7 +33,10 @@
 	<SolveSplit>
 		{#snippet problem()}
 			<p class="crumbs"><a href="/practice">Practice</a></p>
-			<h1>{p.title}</h1>
+			<h1>
+				{p.title}
+				{#if data.editHref}<EditLink href={data.editHref} />{/if}
+			</h1>
 			<ProblemFacts
 				timeMs={data.limits.timeMs}
 				timeMode={data.limits.timeMode}
@@ -123,6 +127,9 @@
 		font-size: 0.9rem;
 	}
 	h1 {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
 		margin-top: 0.25rem;
 	}
 	:global(.problem) h2,
