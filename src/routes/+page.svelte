@@ -254,8 +254,8 @@
 	}
 
 	/*
-	 * The brand tile: the favicon's dark teal and green, the same in both modes. Dark mode drops
-	 * it a shade so it stands off the page.
+	 * The brand tile: the favicon's dark teal and green. Dark mode drops it a shade so it stands
+	 * off the page.
 	 */
 	.tile,
 	.banner {
@@ -299,7 +299,10 @@
 		position: relative;
 		padding: 1.5rem 2rem 2.5rem 1rem;
 	}
+	/* In light mode the hero tile goes pale green with a dark green swift. */
 	.tile {
+		--tile: light-dark(#e3eedb, var(--teal-950));
+		color: var(--text);
 		position: relative;
 		aspect-ratio: 1;
 		max-width: 26rem;
@@ -316,9 +319,9 @@
 	}
 	.bird {
 		width: 42%;
-		color: var(--accent-fill);
+		color: light-dark(var(--accent), var(--accent-fill));
 		animation: glide 5s ease-in-out infinite;
-		filter: drop-shadow(0 10px 24px rgb(0 0 0 / 0.35));
+		filter: drop-shadow(0 10px 24px light-dark(rgb(16 38 44 / 0.2), rgb(0 0 0 / 0.35)));
 	}
 	.bird :global(svg) {
 		display: block;
@@ -335,7 +338,7 @@
 		right: 72%;
 		height: 5px;
 		border-radius: 4px;
-		background: linear-gradient(90deg, transparent, var(--accent-fill));
+		background: linear-gradient(90deg, transparent, light-dark(var(--accent), var(--accent-fill)));
 		animation: streak 2.4s linear infinite;
 	}
 	.t1 {
