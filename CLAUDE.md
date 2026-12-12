@@ -9,8 +9,8 @@ A programming contest system at swiftjudge.com: problems, judging, live scoreboa
 - Steps 3 to 6 (problems and languages, judging, interactive and test box problems, the practice archive) are deployed, and judging works in Cloudflare containers.
 - Step 7 (live contest: clock, scoring, boards, freeze, divisions, masking, audience and projector) is merged and deployed, with migration 0008 applied. Live boards use WebSockets through `src/lib/server/live.ts`, in front of SvelteKit.
 - Step 8 (team side: problem pages, submissions, clarifications, announcements, team feeds) is deployed, with migration 0009 applied. Step 10 is nearly done: the local load test (`scripts/loadtest.mjs`), crash test (`scripts/crashtest-local.mjs`), out-of-memory test and security review passed. The only thing left is a load test on production with containers, and that comes last, after more design and feature work.
-- Step 9 (problemset PDF, login sheets, balloons, reveal, rejudge board preview, exports) is built but not deployed. Migrations 0012 and 0013 are already applied to the live database. Problemset PDFs use the `BROWSER` binding (Browser Rendering), which only works on the live site, not under `pnpm dev`.
-- Notifications (PLAN.md section 8.1) are built but not deployed: verdicts sent straight to the team, toasts, browser notifications through `src/service-worker.ts`, and staff alerts.
+- Step 9 (problemset PDF, login sheets, balloons, reveal, rejudge board preview, exports) is deployed, with migrations up to 0014 applied. Problemset PDFs use the `BROWSER` binding (Browser Rendering), which only works on the live site, not under `pnpm dev`.
+- Notifications (PLAN.md section 8.1) are deployed: verdicts sent straight to the team, toasts, browser notifications through `src/service-worker.ts`, and staff alerts.
 - `LOCAL=1 pnpm dev` with `scripts/seed-local.mjs` gives a running contest with team logins for testing.
 - `pnpm dev` runs the Durable Objects in a second Worker and judges with the judge image in local Docker (`scripts/dev.mjs`), so judging works in dev once the image is built. `judge/test/smoke.mjs` tests the image on its own.
 

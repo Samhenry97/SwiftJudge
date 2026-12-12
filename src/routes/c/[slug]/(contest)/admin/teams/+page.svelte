@@ -207,6 +207,9 @@
 		align-items: end;
 		margin-top: 1rem;
 	}
+	.add .field {
+		margin-bottom: 0;
+	}
 	td small {
 		display: block;
 	}

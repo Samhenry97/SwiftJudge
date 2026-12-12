@@ -8,7 +8,7 @@
  * because the renderer can't sign in to the site or reach a dev server.
  */
 import katex from 'katex';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { Db } from './db/index.ts';
 import {
 	contestProblems,
@@ -279,7 +279,6 @@ async function coverPage(
 	cover: Cover,
 	list: Sponsor[]
 ) {
-	const titles = await titlesOf(db, part.problems);
 	const when =
 		contest.startsAt === null
 			? ''
@@ -304,12 +303,6 @@ async function coverPage(
 ${cover.subtitle.trim() ? `<p class="subtitle">${escapeHtml(cover.subtitle.trim())}</p>` : ''}
 ${part.name ? `<p class="division">${escapeHtml(part.name)}</p>` : ''}
 ${when ? `<p class="when">${escapeHtml(when)}</p>` : ''}
-<ol class="toc">${part.problems
-		.map(
-			(p) =>
-				`<li><span class="letter">${escapeHtml(p.letter)}</span>${escapeHtml(titles.get(p.problemId) ?? '')}</li>`
-		)
-		.join('')}</ol>
 ${instructions}
 ${cover.banner.trim() ? `<p class="banner">${escapeHtml(cover.banner.trim())}</p>` : ''}
 ${sponsorHtml}
@@ -346,27 +339,6 @@ export async function problemsetHtml(
 ${front}
 ${pages.join('\n')}
 </body></html>`;
-}
-
-async function titlesOf(db: Db, list: Locked) {
-	if (!list.length) return new Map<string, string>();
-	const rows = await db
-		.select({
-			problemId: problemVersions.problemId,
-			version: problemVersions.version,
-			title: problemVersions.title
-		})
-		.from(problemVersions)
-		.where(
-			inArray(
-				problemVersions.problemId,
-				list.map((p) => p.problemId)
-			)
-		);
-	const want = new Map(list.map((p) => [p.problemId, p.version]));
-	return new Map(
-		rows.filter((r) => want.get(r.problemId) === r.version).map((r) => [r.problemId, r.title])
-	);
 }
 
 /** Prints a part with Browser Rendering, saves the PDF to R2 and records the lock. */
@@ -458,10 +430,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cover .subtitle { font-size: 14pt; margin: 0 0 4pt; }
 .cover .division { font-size: 16pt; font-weight: 600; margin: 0; }
 .cover .when { color: #4b5f63; margin: 4pt 0 0; }
-.toc { list-style: none; padding: 0; margin: 24pt 0 16pt; font-size: 13pt; }
-.toc li { padding: 4pt 0; border-bottom: 1px solid #d8d1bd; }
-.toc .letter { display: inline-block; width: 2em; font-weight: 700; }
-.instructions { font-size: 10pt; }
+.instructions { font-size: 10pt; margin-top: 24pt; }
 .instructions > :first-child { margin-top: 0; }
 .banner { margin: auto 0 0; padding: 12pt 16pt; border: 2.5pt solid #10262c; text-align: center;
 	font: 700 20pt/1.25 'Bricolage Grotesque Variable', 'Inter Variable', sans-serif; text-transform: none; }

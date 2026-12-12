@@ -28,6 +28,12 @@
 	// Inside a contest, the contest's own header takes over (src/routes/c/[slug]/(contest)).
 	const contestMode = $derived(page.route.id?.startsWith('/c/[slug]/(contest)') ?? false);
 
+	// Both headers (this one and the contest's) show a shadow once the page scrolls under them.
+	let scrollY = $state(0);
+	$effect(() => {
+		document.documentElement.toggleAttribute('data-scrolled', scrollY > 0);
+	});
+
 	const onSignInPage = $derived(
 		page.url.pathname === '/signin' || /^\/c\/[^/]+\/login$/.test(page.url.pathname)
 	);
@@ -40,6 +46,8 @@
 		content="Run programming contests with automatic judging and a live scoreboard."
 	/>
 </svelte:head>
+
+<svelte:window bind:scrollY />
 
 <a class="skip sr-only" href="#main">Skip to content</a>
 
@@ -130,15 +138,17 @@
 		border: var(--outline);
 		z-index: 10;
 	}
-	/* The header stays at the top and lets the page show faintly through it. */
+	/* The header stays at the top, with a shadow once the page scrolls under it. */
 	header {
 		position: sticky;
 		top: 0;
 		z-index: 30;
 		border-bottom: var(--outline);
-		background: color-mix(in srgb, var(--surface) 78%, transparent);
-		backdrop-filter: blur(12px) saturate(1.4);
-		-webkit-backdrop-filter: blur(12px) saturate(1.4);
+		background: var(--surface);
+		transition: box-shadow 150ms ease;
+	}
+	:global(:root[data-scrolled]) header {
+		box-shadow: var(--header-shadow);
 	}
 	/* Problem pages need every row for the statement and editor, so the header scrolls away. */
 	:global(:root:has(.solve-layout)) header {

@@ -61,6 +61,7 @@
 	--outline: var(--outline-w) solid var(--edge);
 	--radius: 8px;
 	--shadow: 2px 2px 0 var(--ink);
+	--header-shadow: 0 4px 14px light-dark(rgb(16 42 48 / 0.12), rgb(0 0 0 / 0.4));
 	/*
 	 * Depth. Cards get a faint top-to-bottom shade, and every page a soft glow under the header.
 	 * Both stay behind the hard outlines and shadows, never instead of them.

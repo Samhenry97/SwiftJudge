@@ -313,10 +313,12 @@
 		top: 0;
 		z-index: 30;
 		border-bottom: var(--outline);
-		background: color-mix(in srgb, var(--surface) 78%, transparent);
-		backdrop-filter: blur(12px) saturate(1.4);
-		-webkit-backdrop-filter: blur(12px) saturate(1.4);
+		background: var(--surface);
+		transition: box-shadow 150ms ease;
 		margin-bottom: 1rem;
+	}
+	:global(:root[data-scrolled]) .bar {
+		box-shadow: var(--header-shadow);
 	}
 	.row-top {
 		display: flex;
