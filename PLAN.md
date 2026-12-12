@@ -86,6 +86,8 @@ A contest's kind is fixed when it's created. To let anyone submit to a private c
 - Every permission check runs on the server against the session. Nothing the browser sends decides a role.
 - Forms use SvelteKit's built-in CSRF origin check. JSON endpoints check the origin too.
 - Password sign-ins are rate-limited per username (8 a minute), which is what keeps three-word passwords (about 170 million of them) safe enough for a contest. The per-IP limit is 300 a minute, because a school lab signs every team in from one address at once. It was 20 until step 10 showed a lab would lock itself out.
+- Confirmation and reset emails are capped at 5 a minute per IP and 3 an hour per account. The account cap stops someone with many IPs from flooding one inbox. Past it, the page says the same thing but sends nothing.
+- Password accounts can't sign in until they confirm their email, so a bot that signs up can't run code. Other ways in are Google, GitHub, or a contest login that staff made.
 
 ### Activity log
 

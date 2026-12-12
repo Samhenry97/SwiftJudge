@@ -31,6 +31,15 @@
 	setFeed(feed);
 	$effect(() => feed?.start());
 
+	// The socket and the notifier follow whoever you were when the page loaded. When that changes,
+	// as when you join the contest, start over so they follow your team.
+	const seat = (d: typeof data) => `${!!d.team}:${d.staff}`;
+	// svelte-ignore state_referenced_locally
+	const firstSeat = seat(data);
+	$effect(() => {
+		if (seat(data) !== firstSeat) location.reload();
+	});
+
 	const msg = $derived(feed?.message ?? null);
 	const clock = $derived(msg && feed ? feed.ticker.clock(msg.clock) : null);
 	const extension = $derived(msg?.team?.extensionMs ?? 0);

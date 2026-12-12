@@ -226,7 +226,7 @@
 				Run all samples
 			</button>
 		{/if}
-		{#if busy && slow}<span class="dim small" role="status">Starting a judge...</span>{/if}
+		{#if busy && slow}<span class="dim small" role="status">In the queue...</span>{/if}
 		<button
 			class="btn primary submit"
 			disabled={!!busy || !!submitWait || !source.trim() || tooBig}

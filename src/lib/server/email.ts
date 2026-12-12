@@ -1,6 +1,6 @@
 /** Email through Cloudflare Email Sending (the EMAIL binding), from swiftjudge.com. */
 import { env } from 'cloudflare:workers';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, count, eq, gt, isNull } from 'drizzle-orm';
 import type { Db } from './db/index.ts';
 import { emailTokens } from './db/schema.ts';
 import { randomToken, sha256Hex } from './ids.ts';
@@ -8,6 +8,20 @@ import { randomToken, sha256Hex } from './ids.ts';
 const HOUR = 3_600_000;
 const LIFETIMES = { confirm: 48 * HOUR, reset: HOUR };
 type Purpose = keyof typeof LIFETIMES;
+
+/**
+ * Links sent to one account per hour, whatever IP asks. EMAIL_LIMIT counts per IP, so without
+ * this, someone with many IPs could flood one person's inbox with resets.
+ */
+const PER_ACCOUNT_HOURLY = 3;
+
+async function underAccountCap(db: Db, accountId: string) {
+	const [row] = await db
+		.select({ n: count() })
+		.from(emailTokens)
+		.where(and(eq(emailTokens.accountId, accountId), gt(emailTokens.createdAt, Date.now() - HOUR)));
+	return (row?.n ?? 0) < PER_ACCOUNT_HOURLY;
+}
 
 export async function sendEmail(to: string, subject: string, text: string): Promise<boolean> {
 	try {
@@ -65,7 +79,12 @@ export async function peekToken(db: Db, token: string, purpose: Purpose) {
 	return row ?? null;
 }
 
+/**
+ * The send functions return false, without sending, once the account hits its hourly cap. The
+ * pages say the same thing either way, so the cap doesn't show which emails have accounts.
+ */
 export async function sendConfirmEmail(db: Db, origin: string, accountId: string, email: string) {
+	if (!(await underAccountCap(db, accountId))) return false;
 	const token = await createToken(db, accountId, 'confirm', email);
 	return sendEmail(
 		email,
@@ -80,6 +99,7 @@ The link works for 48 hours. If you didn't sign up, ignore this email.
 }
 
 export async function sendResetEmail(db: Db, origin: string, accountId: string, email: string) {
+	if (!(await underAccountCap(db, accountId))) return false;
 	const token = await createToken(db, accountId, 'reset', email);
 	return sendEmail(
 		email,

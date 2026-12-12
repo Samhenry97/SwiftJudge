@@ -10,8 +10,7 @@ import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async (event) => {
 	const { contest, team } = await teamContext(event, event.params.slug);
-	// The team's own results. The feed updates them, but it carries only recent submissions, and
-	// staff who also have a team get the staff feed, which has none.
+	// The team's own results. The feed updates them, but it carries only recent submissions.
 	const mine = team
 		? (
 				await event.locals.db
