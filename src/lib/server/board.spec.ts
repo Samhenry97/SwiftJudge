@@ -130,6 +130,12 @@ describe('feedFor', () => {
 		expect(team.staff).toBeUndefined();
 		expect(JSON.stringify(team)).not.toMatch(/s9|s8/);
 	});
+	it('gives staff on a team both their own results and the staff part', () => {
+		const msg = feedFor(state(), { kind: 'staff', teamId: 'a', feed: true }, 10);
+		expect(msg.team?.submissions.map((s) => s.id)).toEqual(['s1']);
+		expect(msg.staff?.held.map((h) => h.id)).toEqual(['s9']);
+		expect(feedFor(state(), { kind: 'staff', feed: true }, 10).team).toBeUndefined();
+	});
 	it('gives the audience only the clock', () => {
 		const msg = feedFor(state(), { kind: 'public', divisionId: null, feed: true }, 10);
 		expect(msg).toEqual({ type: 'feed', clock: msg.clock, announcements: [], stats: {} });

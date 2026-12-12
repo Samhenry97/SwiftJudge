@@ -85,17 +85,19 @@
 				)
 			: null;
 	setNotifier(notifier);
-	$effect(() => notifier?.start());
+	// The notifier reads and writes its own state (prefs, toasts), so each effect tracks only what
+	// it's given. Otherwise an effect can set off itself forever.
 	$effect(() => {
-		if (!notifier || !msg) return;
-		notifier.feed(
-			msg,
-			untrack(() => clock),
-			untrack(() => extension)
-		);
+		if (notifier) return untrack(() => notifier.start());
 	});
 	$effect(() => {
-		if (notifier && clock) notifier.tick(clock, extension);
+		const m = msg;
+		if (notifier && m) untrack(() => notifier.feed(m, clock, extension));
+	});
+	$effect(() => {
+		const c = clock;
+		const ext = extension;
+		if (notifier && c) untrack(() => notifier.tick(c, ext));
 	});
 	// The offer to turn on browser notifications: after a team submits, or for staff at once.
 	const offer = $derived(

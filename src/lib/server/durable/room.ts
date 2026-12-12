@@ -75,6 +75,7 @@ import {
 	messageFor,
 	nextRevealCell,
 	outgoing,
+	viewTeam,
 	type BoardState,
 	type View
 } from '../board.ts';
@@ -465,8 +466,7 @@ export class ContestRoom extends DurableObject<Env> {
 			submission: asTeamSees(rest)
 		} satisfies SubmissionMessage);
 		for (const ws of this.ctx.getWebSockets()) {
-			const view = attachment(ws)?.view;
-			if (view?.kind !== 'team' || view.teamId !== teamId) continue;
+			if (viewTeam(attachment(ws)?.view) !== teamId) continue;
 			try {
 				ws.send(text);
 			} catch {
@@ -783,8 +783,7 @@ export class ContestRoom extends DurableObject<Env> {
 	private sendProgress(id: string, teamId: string, p: JudgeProgress | null) {
 		const text = JSON.stringify({ type: 'progress', id, progress: p } satisfies ProgressMessage);
 		for (const ws of this.ctx.getWebSockets()) {
-			const view = attachment(ws)?.view;
-			if (view?.kind !== 'team' || view.teamId !== teamId) continue;
+			if (viewTeam(attachment(ws)?.view) !== teamId) continue;
 			try {
 				ws.send(text);
 			} catch {

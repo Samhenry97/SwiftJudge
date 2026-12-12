@@ -16,22 +16,25 @@ export async function viewFor(
 	contest: Contest,
 	access: ContestAccess
 ): Promise<View | null> {
-	if (access.siteAdmin || access.canManage || access.role === 'judge') return { kind: 'staff' };
-	if (access.role === 'team' && viewer) {
-		const [team] = await db
-			.select({ id: teams.id })
-			.from(teams)
-			.where(
-				and(
-					eq(teams.contestId, contest.id),
-					viewer.kind === 'login'
-						? eq(teams.contestLoginId, viewer.login.id)
-						: eq(teams.accountId, viewer.account.id)
-				)
-			)
-			.limit(1);
-		if (team) return { kind: 'team', teamId: team.id };
-	}
+	const staff = access.siteAdmin || access.canManage || access.role === 'judge';
+	// Staff can be on a team too: a site admin who joined an open contest to try it.
+	const [team] =
+		viewer && (access.role === 'team' || staff)
+			? await db
+					.select({ id: teams.id })
+					.from(teams)
+					.where(
+						and(
+							eq(teams.contestId, contest.id),
+							viewer.kind === 'login'
+								? eq(teams.contestLoginId, viewer.login.id)
+								: eq(teams.accountId, viewer.account.id)
+						)
+					)
+					.limit(1)
+			: [];
+	if (staff) return team ? { kind: 'staff', teamId: team.id } : { kind: 'staff' };
+	if (team && access.role === 'team') return { kind: 'team', teamId: team.id };
 	// Runners see aliases and seats, like the audience.
 	if (access.role === 'runner' || contest.visibility === 'open') {
 		return { kind: 'public', divisionId: null };

@@ -41,7 +41,8 @@ import {
  * `feed` views are team pages that don't show the board: they get a `FeedMessage` instead.
  */
 export type View =
-	| { kind: 'staff'; feed?: boolean }
+	// Staff who also joined as a team (a site admin trying a contest) get their team's feed too.
+	| { kind: 'staff'; teamId?: string; feed?: boolean }
 	| { kind: 'team'; teamId: string; feed?: boolean }
 	| { kind: 'public'; divisionId: string | null; feed?: boolean };
 
@@ -486,7 +487,8 @@ export function feedFor(state: BoardState, view: View, now = Date.now()): FeedMe
 				.map((c) => ({ id: c.id, problemId: c.problemId, at: c.createdAt })),
 			errors: state.judgeErrors
 		};
-	} else {
+	}
+	if (view.teamId) {
 		msg.team = {
 			id: view.teamId,
 			extensionMs: state.extensions.get(view.teamId) ?? 0,
@@ -537,6 +539,10 @@ export function messageFor(state: BoardState, view: View, now = Date.now()): Liv
 	}
 	return { type: 'board', board: forDivision(publicBoard(state), view.divisionId), clock };
 }
+
+/** The team whose own submissions a view follows, if any. */
+export const viewTeam = (view: View | undefined) =>
+	view && view.kind !== 'public' ? (view.teamId ?? null) : null;
 
 /** What a socket gets: the board, or for team pages the feed. */
 export const outgoing = (state: BoardState, view: View, now = Date.now()) =>

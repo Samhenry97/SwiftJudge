@@ -450,7 +450,7 @@ Staff can solve during their own contest without pushing real teams down. A team
 
 Per team, counted in the contest DO, with contest settings for each. In practice the limits are per account and counted in the `practice` room:
 
-- Official submissions (for example 1 per 30 seconds per problem)
+- Official submissions (1 per 10 seconds per problem by default, so a team that spots a typo just after submitting can send the fix quickly)
 - Sample runs (for example 10 per minute)
 - Test box queries (rate plus the per-problem cap)
 - Clarifications

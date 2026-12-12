@@ -107,7 +107,7 @@ export const SYSTEM_DEFAULTS: Settings = {
 	penaltyMinutes: 20,
 	attemptVerdicts: ['WA', 'PE', 'TLE', 'MLE', 'OLE', 'RE'],
 	rateLimits: {
-		submissions: { count: 1, seconds: 30 },
+		submissions: { count: 1, seconds: 10 },
 		sampleRuns: { count: 10, seconds: 60 },
 		testboxQueries: { count: 10, seconds: 60 },
 		clarifications: { count: 5, seconds: 60 },
