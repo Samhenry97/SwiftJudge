@@ -7,9 +7,20 @@
 import { writeFileSync } from 'node:fs';
 import { experimental_readRawConfig } from 'wrangler';
 
-export const DO_WORKER = 'swiftjudge-durable-dev';
-export const DO_PORT = 8788;
-export const AGENT_PORT = 18080;
+/**
+ * A second copy of dev, in another worktree, beside the usual one: `DEV_COPY=2 pnpm dev --port
+ * 5175`. It shifts every port and renames the Durable Object Worker and the judge container, so
+ * the copies never talk to each other's Workers or remove each other's judge.
+ */
+const COPY = Math.max(1, Number(process.env.DEV_COPY ?? 1) || 1);
+const SHIFT = (COPY - 1) * 10;
+const named = (name) => (COPY > 1 ? `${name}-${COPY}` : name);
+
+export const DO_WORKER = named('swiftjudge-durable-dev');
+export const DO_PORT = 8788 + SHIFT;
+export const AGENT_PORT = 18080 + SHIFT;
+export const INSPECTOR_PORT = 9239 + SHIFT;
+export const JUDGE_CONTAINER = named('sj-judge-dev');
 
 /**
  * Local Docker costs nothing, but one judge at a time is plenty on a laptop. Both Workers get it,

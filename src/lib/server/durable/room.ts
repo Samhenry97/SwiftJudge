@@ -18,7 +18,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
 import { getDb } from '../db/index.ts';
-import { contests } from '../db/schema.ts';
+import { contests, submissions } from '../db/schema.ts';
 import { randomToken, ulid } from '../ids.ts';
 import { resolveSettings, SYSTEM_DEFAULTS } from '../../settings.ts';
 import type { JudgeResponse } from '../judging/protocol.ts';
@@ -77,7 +77,13 @@ import {
 	type BoardState,
 	type View
 } from '../board.ts';
-import type { FeedMessage, LiveMessage } from '../../board.ts';
+import {
+	asTeamSees,
+	type FeedMessage,
+	type LiveMessage,
+	type StaffAlerts,
+	type SubmissionMessage
+} from '../../board.ts';
 import type { ClockInput } from '../../clock.ts';
 import type { JudgeProgress, ProgressMessage } from '../../progress.ts';
 import { loadPauses } from '../clock.ts';
@@ -97,6 +103,8 @@ const SOCKET_SPREAD_MS = 10 * MINUTE;
 const RENEW = 4001;
 /** How long a page waits for a run before giving up. */
 const RUN_WAIT_MS = 2 * MINUTE;
+/** Staff hear about it once a submission has waited this long for a judge (section 8.1). */
+const BACKLOG_MS = 30_000;
 
 type PendingRun = { job: RunJob; done: (r: RunOutcome) => void };
 
@@ -138,6 +146,10 @@ export class ContestRoom extends DurableObject<Env> {
 	 * show plain "Judging" until the next report.
 	 */
 	private live = new Map<string, JudgeProgress>();
+	/** When the site's judge cap last turned this contest's judge away. Memory only. */
+	private refusedAt: number | null = null;
+	/** The backlog staff were last told about, so the alarm only broadcasts when it changes. */
+	private backlogSent: number | null = null;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -276,7 +288,7 @@ export class ContestRoom extends DurableObject<Env> {
 	async feed(room: string, view: View): Promise<FeedMessage | null> {
 		await this.ready(room);
 		const boards = await this.currentBoards();
-		return boards && feedFor(boards, view);
+		return boards && this.withAlerts(feedFor(boards, view));
 	}
 
 	/** A one-use ticket for a socket. The caller decides the view from the session. */
@@ -315,7 +327,7 @@ export class ContestRoom extends DurableObject<Env> {
 		const until = Date.now() + SOCKET_MIN_MS + Math.random() * SOCKET_SPREAD_MS;
 		server.serializeAttachment({ view: ticket.view, until } satisfies Attachment);
 		const boards = await this.currentBoards();
-		if (boards) server.send(JSON.stringify(outgoing(boards, ticket.view)));
+		if (boards) server.send(JSON.stringify(this.withAlerts(outgoing(boards, ticket.view))));
 		return new Response(null, { status: 101, webSocket: client });
 	}
 
@@ -337,6 +349,68 @@ export class ContestRoom extends DurableObject<Env> {
 		return this.boards;
 	}
 
+	/**
+	 * The fleet turned one of this contest's judges away (fleet.ts). Staff feeds say so, since
+	 * submissions may queue until a seat frees up.
+	 */
+	async judgeRefused(room: string, at: number): Promise<void> {
+		await this.ready(room);
+		this.refusedAt = at;
+		this.queueBroadcast();
+	}
+
+	/** When the oldest official submission still waiting for a judge was queued, if too long ago. */
+	private backlogSince(now: number): number | null {
+		const waiting = this.queue
+			.available('judge', now)
+			.filter((j) => j.submissionId && !j.rejudgeId && !j.testRunId && !isRunJob(j.key));
+		const oldest = Math.min(...waiting.map((j) => j.at));
+		return Number.isFinite(oldest) && now - oldest >= BACKLOG_MS ? oldest : null;
+	}
+
+	/** Adds judging alerts to staff feeds. Everything else goes out as it is. */
+	private withAlerts<M extends FeedMessage | LiveMessage>(msg: M, now = Date.now()): M {
+		if (msg.type !== 'feed' || !msg.staff) return msg;
+		const alerts: StaffAlerts = { backlogSince: this.backlogSince(now), refusedAt: this.refusedAt };
+		return { ...msg, staff: { ...msg.staff, alerts } };
+	}
+
+	/**
+	 * Sends a team its submission the moment it's judged, without waiting for the boards to
+	 * rebuild. The full feed follows with the next broadcast and says the same.
+	 */
+	private async sendSubmission(id: string) {
+		const [s] = await this.db
+			.select({
+				id: submissions.id,
+				teamId: submissions.teamId,
+				problemId: submissions.problemId,
+				state: submissions.state,
+				verdict: submissions.verdict,
+				published: submissions.published,
+				afterContest: submissions.afterContest,
+				contestTimeMs: submissions.contestTimeMs,
+				createdAt: submissions.createdAt
+			})
+			.from(submissions)
+			.where(eq(submissions.id, id));
+		if (!s?.teamId) return;
+		const { teamId, ...rest } = s;
+		const text = JSON.stringify({
+			type: 'submission',
+			submission: asTeamSees(rest)
+		} satisfies SubmissionMessage);
+		for (const ws of this.ctx.getWebSockets()) {
+			const view = attachment(ws)?.view;
+			if (view?.kind !== 'team' || view.teamId !== teamId) continue;
+			try {
+				ws.send(text);
+			} catch {
+				// A closing socket.
+			}
+		}
+	}
+
 	private queueBroadcast() {
 		if (this.room === PRACTICE_ROOM || this.broadcastTimer) return;
 		this.broadcastTimer = setTimeout(() => {
@@ -352,6 +426,7 @@ export class ContestRoom extends DurableObject<Env> {
 		const boards = this.boards;
 		if (!boards) return;
 		const now = Date.now();
+		this.backlogSent = this.backlogSince(now);
 		const out = new Map<string, string | null>();
 		for (const ws of this.ctx.getWebSockets()) {
 			const a = attachment(ws);
@@ -367,7 +442,7 @@ export class ContestRoom extends DurableObject<Env> {
 			const view = a.view;
 			const key = JSON.stringify(view);
 			if (!out.has(key)) {
-				const msg = outgoing(boards, view, now);
+				const msg = this.withAlerts(outgoing(boards, view, now), now);
 				// The clock's own `now` changes every time, so compare without it.
 				const same = JSON.stringify({ ...msg, clock: boards.clock });
 				out.set(key, this.lastSent.get(key) === same ? null : JSON.stringify(msg));
@@ -688,7 +763,16 @@ export class ContestRoom extends DurableObject<Env> {
 				? await finishRejudgeItem(this.db, this.env.FILES, h, r)
 				: await finishSubmission(this.db, this.env.FILES, h, r);
 		this.queue.remove(h.key);
-		if (ok && !testRunId) this.queueBroadcast();
+		if (ok && !testRunId) {
+			// Page loads before the next broadcast rebuild the boards, so they show the verdict too.
+			this.boards = null;
+			if (!h.rejudgeId && this.room !== PRACTICE_ROOM) {
+				await this.sendSubmission(h.submissionId).catch((e: unknown) =>
+					console.error('sending verdict failed', this.room, e)
+				);
+			}
+			this.queueBroadcast();
+		}
 		return ok;
 	}
 
@@ -780,6 +864,13 @@ export class ContestRoom extends DurableObject<Env> {
 			if (warmAt > now) times.push(warmAt);
 		}
 		if (this.queue.size) times.push(now + 5 * MINUTE);
+		// Check again when the oldest waiting submission will have waited too long.
+		if (this.room !== PRACTICE_ROOM && this.backlogSince(now) === null) {
+			const waiting = this.queue
+				.available('judge', now)
+				.filter((j) => j.submissionId && !j.rejudgeId && !j.testRunId && !isRunJob(j.key));
+			if (waiting.length) times.push(Math.min(...waiting.map((j) => j.at)) + BACKLOG_MS);
+		}
 		if (this.room === PRACTICE_ROOM) {
 			const oldest = Math.min(...(await this.testRuns()).map((r) => r.createdAt));
 			if (Number.isFinite(oldest)) times.push(oldest + TEST_RUN_TTL_MS + 1000);
@@ -797,6 +888,12 @@ export class ContestRoom extends DurableObject<Env> {
 		await this.expire();
 		await this.cleanTestRuns();
 		await this.wake(this.warmNow(Date.now()));
+		// Staff hear when submissions start waiting too long, and when that clears.
+		const backlog = this.room === PRACTICE_ROOM ? null : this.backlogSince(Date.now());
+		if (backlog !== this.backlogSent) {
+			this.backlogSent = backlog;
+			this.queueBroadcast();
+		}
 		await this.schedule();
 	}
 }

@@ -105,7 +105,9 @@ describe('feedFor', () => {
 				answeredAt: null
 			}
 		],
-		announcements: [{ id: 'n1', body: 'Hi', at: 1 }]
+		announcements: [{ id: 'n1', body: 'Hi', at: 1 }],
+		held: [{ id: 's9', problemId: 'p', at: 1 }],
+		judgeErrors: [{ id: 's8', problemId: 'p', at: 1 }]
 	});
 
 	it("gives a team its own results and others' public answers, never who asked", () => {
@@ -117,6 +119,15 @@ describe('feedFor', () => {
 			['c1', true]
 		]);
 		expect(JSON.stringify(msg)).not.toMatch(/Real|"b"/);
+	});
+	it('gives staff the held queue, open questions and judging errors, and teams none of it', () => {
+		const staff = feedFor(state(), { kind: 'staff', feed: true }, 10);
+		expect(staff.staff?.held.map((h) => h.id)).toEqual(['s9']);
+		expect(staff.staff?.open.map((c) => c.id)).toEqual(['c1']);
+		expect(staff.staff?.errors.map((h) => h.id)).toEqual(['s8']);
+		const team = feedFor(state(), { kind: 'team', teamId: 'a', feed: true }, 10);
+		expect(team.staff).toBeUndefined();
+		expect(JSON.stringify(team)).not.toMatch(/s9|s8/);
 	});
 	it('gives the audience only the clock', () => {
 		const msg = feedFor(state(), { kind: 'public', divisionId: null, feed: true }, 10);

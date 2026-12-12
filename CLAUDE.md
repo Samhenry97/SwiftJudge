@@ -9,6 +9,7 @@ A programming contest system at swiftjudge.com: problems, judging, live scoreboa
 - Steps 3 to 6 (problems and languages, judging, interactive and test box problems, the practice archive) are deployed, and judging works in Cloudflare containers.
 - Step 7 (live contest: clock, scoring, boards, freeze, divisions, masking, audience and projector) is merged and deployed, with migration 0008 applied. Nobody has checked the board in a browser yet. Live boards use WebSockets through `src/lib/server/live.ts`, in front of SvelteKit.
 - Step 8 (team side: problem pages, submissions, clarifications, announcements, team feeds) is deployed, with migration 0009 applied. Step 10 is partly done: the local load test (`scripts/loadtest.mjs`), crash test (`scripts/crashtest-local.mjs`) and security review passed. The OOM crash case and a practice contest with real people remain. Step 9 is next.
+- Notifications (PLAN.md section 8.1) are built on the `notifications` branch but not deployed: verdicts sent straight to the team, toasts, browser notifications through `src/service-worker.ts`, and staff alerts.
 - `LOCAL=1 pnpm dev` with `scripts/seed-local.mjs` gives a running contest with team logins for testing.
 - `pnpm dev` runs the Durable Objects in a second Worker and judges with the judge image in local Docker (`scripts/dev.mjs`), so judging works in dev once the image is built. `judge/test/smoke.mjs` tests the image on its own.
 

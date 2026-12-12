@@ -16,8 +16,8 @@
  * that the site cap is holding them back.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { slotStub, maxJudges } from '../judging/stubs.ts';
-import { parseSlotName } from '../judging/rules.ts';
+import { roomStub, slotStub, maxJudges } from '../judging/stubs.ts';
+import { parseSlotName, PRACTICE_ROOM } from '../judging/rules.ts';
 import {
 	capOf,
 	DEFAULT_FLEET_CONFIG,
@@ -30,6 +30,8 @@ import {
 
 /** Refusals older than this are forgotten. */
 const REFUSED_MS = 60 * 60_000;
+/** A contest's staff hear about refusals at most this often. */
+const REFUSAL_NOTICE_MS = 5 * 60_000;
 
 /** When the fleet last turned a room's judge away, and how often in the last hour. */
 export type Refusal = { at: number; count: number };
@@ -124,6 +126,14 @@ export class JudgeFleet extends DurableObject<Env> {
 		const prev = all[room];
 		all[room] = { at: now, count: (prev?.count ?? 0) + 1 };
 		this.ctx.storage.kv.put('refused', all);
+		// Tell the contest's staff, at most once every few minutes while it keeps happening.
+		if (room !== PRACTICE_ROOM && (!prev || now - prev.at > REFUSAL_NOTICE_MS)) {
+			this.ctx.waitUntil(
+				roomStub(this.env, room)
+					.judgeRefused(room, now)
+					.catch((e: unknown) => console.error('telling the room failed', room, e))
+			);
+		}
 	}
 
 	private refusals(now: number): Record<string, Refusal> {

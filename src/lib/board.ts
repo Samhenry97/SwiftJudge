@@ -120,8 +120,34 @@ export type FeedMessage = {
 		clarifications: FeedClarification[];
 	};
 	/** Staff get a count, and `clarifications` changes whenever one is asked or answered. */
-	staff?: { openClarifications: number; clarifications: string };
+	staff?: {
+		openClarifications: number;
+		clarifications: string;
+		/** Submissions held for a judge, newest first. */
+		held: StaffItem[];
+		/** Clarifications nobody has answered, newest first. */
+		open: { id: string; problemId: string | null; at: number }[];
+		/** Submissions that ended in Judging Error, newest first. */
+		errors: StaffItem[];
+		/** Trouble with judging, from the room. Missing on the first page load. */
+		alerts?: StaffAlerts;
+	};
 };
+
+export type StaffItem = { id: string; problemId: string; at: number };
+
+/**
+ * Judging trouble staff should hear about (PLAN.md section 8.1). `backlogSince` is when the
+ * oldest submission still waiting for a judge was queued, once it has waited too long.
+ * `refusedAt` is when the site's judge cap last turned one of this contest's judges away.
+ */
+export type StaffAlerts = { backlogSince: number | null; refusedAt: number | null };
+
+/**
+ * Sent to a team's sockets the moment one of its submissions is judged, ahead of the next full
+ * feed, so the verdict never waits for the boards to rebuild.
+ */
+export type SubmissionMessage = { type: 'submission'; submission: FeedSubmission };
 
 /**
  * A submission as its team sees it. A held verdict looks exactly like one still being judged,

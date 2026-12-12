@@ -1,15 +1,19 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import Logo from '#lib/components/Logo.svelte';
 	import ProblemLetter from '#lib/components/ProblemLetter.svelte';
 	import ThemeToggle from '#lib/components/ThemeToggle.svelte';
 	import UserMenu from '#lib/components/UserMenu.svelte';
+	import NotifyMenu from '#lib/components/NotifyMenu.svelte';
+	import Toasts from '#lib/components/Toasts.svelte';
+	import { Notifier, setNotifier } from '#lib/notifier.svelte.ts';
 	import { LiveBoard } from '#lib/live.svelte.ts';
 	import { setFeed } from '#lib/feed.svelte.ts';
 	import { formatClock, endsAtFor } from '#lib/clock.ts';
 	import type { FeedMessage } from '#lib/board.ts';
+	import { untrack } from 'svelte';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
@@ -61,6 +65,60 @@
 		if (clock.now - lastReload < 3000) return;
 		lastReload = clock.now;
 		invalidateAll();
+	});
+
+	// Notifications for teams and staff (PLAN.md section 8.1), worked out from the feed.
+	// svelte-ignore state_referenced_locally
+	const notifier =
+		feed && (data.team || data.staff)
+			? new Notifier(
+					`sj:notes:${data.contest.id}:${data.feed?.message?.team?.id ?? 'staff'}`,
+					{
+						base,
+						// Read when needed: problems arrive once the contest starts.
+						get letters() {
+							return Object.fromEntries(data.problems.map((p) => [p.id, p.letter]));
+						},
+						manager: data.canManage
+					},
+					!!data.team
+				)
+			: null;
+	setNotifier(notifier);
+	$effect(() => notifier?.start());
+	$effect(() => {
+		if (!notifier || !msg) return;
+		notifier.feed(
+			msg,
+			untrack(() => clock),
+			untrack(() => extension)
+		);
+	});
+	$effect(() => {
+		if (notifier && clock) notifier.tick(clock, extension);
+	});
+	// The offer to turn on browser notifications: after a team submits, or for staff at once.
+	const offer = $derived(
+		data.team
+			? msg?.team?.submissions.some((s) => s.state !== 'done')
+				? 'Get notified when your verdict is in, even from another tab.'
+				: null
+			: data.staff
+				? 'Get notified about submissions to review and new questions, even from another tab.'
+				: null
+	);
+	// Clicking a browser notification can move this tab to the page it's about.
+	$effect(() => {
+		const sw = navigator.serviceWorker;
+		if (!sw) return;
+		const go = (e: MessageEvent) => {
+			const d = e.data as { type?: string; url?: unknown } | null;
+			if (d?.type === 'go' && typeof d.url === 'string' && d.url.startsWith(`${base}/`)) {
+				goto(d.url);
+			}
+		};
+		sw.addEventListener('message', go);
+		return () => sw.removeEventListener('message', go);
 	});
 
 	const over = $derived(
@@ -149,6 +207,7 @@
 			<p class="clock num" class:dim={!feed?.connected} role="timer">{status}</p>
 		{/if}
 		<div class="end">
+			{#if notifier}<NotifyMenu {notifier} />{/if}
 			<ThemeToggle />
 			{#if v?.kind === 'account'}
 				<UserMenu
@@ -241,6 +300,8 @@
 
 	{@render children()}
 </div>
+
+{#if notifier}<Toasts {notifier} {offer} />{/if}
 
 <style>
 	/* The site header gives way to this one inside a contest. It stays put so the clock does. */

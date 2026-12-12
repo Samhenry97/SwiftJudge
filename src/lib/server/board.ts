@@ -30,7 +30,8 @@ import {
 	type FeedClarification,
 	type FeedMessage,
 	type FeedSubmission,
-	type LiveMessage
+	type LiveMessage,
+	type StaffItem
 } from '../board.ts';
 
 /**
@@ -46,6 +47,8 @@ export type View =
 const FEED_SUBMISSIONS = 200;
 /** How many announcements and clarifications feeds carry, newest first. */
 const FEED_NOTICES = 100;
+/** How many held submissions, open clarifications and judging errors staff feeds carry. */
+const STAFF_ITEMS = 50;
 
 type ClarificationRow = {
 	id: string;
@@ -71,6 +74,9 @@ export type BoardState = {
 	teamSubmissions: Map<string, FeedSubmission[]>;
 	clarifications: ClarificationRow[];
 	announcements: FeedAnnouncement[];
+	/** Submissions held for a judge, and those that ended in Judging Error, newest first. */
+	held: StaffItem[];
+	judgeErrors: StaffItem[];
 };
 
 type TeamRow = {
@@ -338,6 +344,14 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 			})
 		);
 	}
+	const held: StaffItem[] = [];
+	const judgeErrors: StaffItem[] = [];
+	for (const s of [...subs].sort((a, b) => (a.id < b.id ? 1 : -1))) {
+		if (!s.teamId || s.state !== 'done') continue;
+		const item = { id: s.id, problemId: s.problemId, at: s.createdAt };
+		if (!s.published && held.length < STAFF_ITEMS) held.push(item);
+		if (s.verdict === 'JE' && judgeErrors.length < STAFF_ITEMS) judgeErrors.push(item);
+	}
 	return {
 		clock,
 		settings,
@@ -348,7 +362,9 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 		extensions: new Map(teamList.map((t) => [t.id, t.extensionMs])),
 		teamSubmissions,
 		clarifications: clars,
-		announcements: notices
+		announcements: notices,
+		held,
+		judgeErrors
 	};
 }
 
@@ -384,7 +400,13 @@ export function feedFor(state: BoardState, view: View, now = Date.now()): FeedMe
 		const answered = Math.max(0, ...state.clarifications.map((c) => c.answeredAt ?? 0));
 		msg.staff = {
 			openClarifications: open,
-			clarifications: `${state.clarifications.length}:${open}:${answered}`
+			clarifications: `${state.clarifications.length}:${open}:${answered}`,
+			held: state.held,
+			open: state.clarifications
+				.filter((c) => c.answer === null)
+				.slice(0, STAFF_ITEMS)
+				.map((c) => ({ id: c.id, problemId: c.problemId, at: c.createdAt })),
+			errors: state.judgeErrors
 		};
 	} else {
 		msg.team = {
