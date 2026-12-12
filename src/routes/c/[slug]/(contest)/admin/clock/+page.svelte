@@ -144,6 +144,11 @@
 			<input type="hidden" name="on" value={data.unfrozenAt ? 'false' : 'true'} />
 			<button class="btn">{data.unfrozenAt ? 'Freeze again' : 'Unfreeze now'}</button>
 		</form>
+		{#if !data.unfrozenAt && clock.phase === 'over'}
+			<a class="btn" href="/c/{data.contest.slug}/admin/reveal">
+				{data.revealing ? 'Back to the reveal' : 'Run the reveal'}
+			</a>
+		{/if}
 	{/if}
 	{#if data.maskNames}
 		<form method="POST" action="?/names" use:enhance={keep}>

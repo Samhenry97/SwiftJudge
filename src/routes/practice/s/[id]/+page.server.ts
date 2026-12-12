@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { requireAccount } from '#lib/server/auth.ts';
-import { getBlobText } from '#lib/server/blobs.ts';
+import { getBlobPreview } from '#lib/server/blobs.ts';
 import {
 	languages,
 	problemTests,
@@ -63,7 +63,7 @@ export const load: PageServerLoad = async (event) => {
 			)
 			.where(and(eq(testResults.submissionId, s.id), eq(problemTests.isSample, true)))
 			.orderBy(asc(testResults.ord)),
-		getBlobText(s.sourceHash)
+		getBlobPreview(s.sourceHash)
 	]);
 	return {
 		sub: {
@@ -78,6 +78,6 @@ export const load: PageServerLoad = async (event) => {
 		problem: { slug: row.slug, title: row.title, kind: row.kind },
 		language: row.language,
 		samples,
-		source: source ?? ''
+		source: source ?? { text: '', size: 0, cut: false }
 	};
 };

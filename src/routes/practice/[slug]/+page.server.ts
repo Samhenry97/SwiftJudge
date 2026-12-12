@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
 import { accounts } from '#lib/server/db/schema.ts';
 import { putBlob } from '#lib/server/blobs.ts';
-import { field } from '#lib/server/forms.ts';
+import { field, sourceField } from '#lib/server/forms.ts';
 import { createPracticeSubmission } from '#lib/server/judging/submit.ts';
 import { pokeRoom } from '#lib/server/judging/stubs.ts';
 import {
@@ -15,7 +15,7 @@ import {
 } from '#lib/server/practice.ts';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
-/** Source files and inputs come from forms, capped well above any limit we check later. */
+/** Inputs come from forms, capped well above any limit we check later. */
 const MAX_FIELD = 1024 * 1024;
 
 export const load: PageServerLoad = async (event) => {
@@ -33,7 +33,7 @@ export const load: PageServerLoad = async (event) => {
 		showTags = !!a?.showTags;
 	}
 	return {
-		...(await practicePage(db, env.FILES, p, accountId, showTags)),
+		...(await practicePage(db, p, accountId, showTags)),
 		signedIn: !!accountId,
 		contestLogin: v?.kind === 'login'
 	};
@@ -56,7 +56,7 @@ export const actions: Actions = {
 		if ('error' in ctx) return ctx.error;
 		const form = await event.request.formData();
 		const languageId = field(form, 'language', 40);
-		const source = field(form, 'source', MAX_FIELD);
+		const source = sourceField(form);
 		const res = await createPracticeSubmission(
 			event.locals.db,
 			{
@@ -76,7 +76,7 @@ export const actions: Actions = {
 		const which = field(form, 'which', 20);
 		const out = await practiceRun(event.locals.db, env, ctx.p, ctx.accountId, {
 			languageId: field(form, 'language', 40),
-			source: field(form, 'source', MAX_FIELD),
+			source: sourceField(form),
 			input: which === 'input' ? field(form, 'input', MAX_FIELD) : null,
 			sample: which === 'all' ? null : Number(which) || null
 		});

@@ -57,6 +57,9 @@
 				<h2 class="samples">Samples</h2>
 				<SampleList samples={data.samples} interactive={p.kind === 'interactive'} />
 			{/if}
+			{#if data.testbox}
+				<TestBoxPanel {...data.testbox} canQuery={data.signedIn} {form} />
+			{/if}
 			<ProblemAbout tags={data.tags} solvers={data.solvers} />
 		{/snippet}
 
@@ -91,16 +94,6 @@
 				<p class="card">
 					<a href="/signin?next=/practice/{p.slug}">Sign in</a> to run your code and submit.
 				</p>
-			{/if}
-
-			{#if data.testbox}
-				<TestBoxPanel
-					cap={data.testbox.cap}
-					left={data.testbox.left}
-					queries={data.testbox.queries}
-					canQuery={data.signedIn}
-					{form}
-				/>
 			{/if}
 
 			{#if data.mine.length}

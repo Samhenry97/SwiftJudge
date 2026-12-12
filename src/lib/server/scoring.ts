@@ -60,6 +60,8 @@ export type ScoreOptions = {
 	permanent: boolean;
 	/** Contest time from which results show as pending. Null shows everything. */
 	freezeAtMs: number | null;
+	/** Cells (`teamId/problemId`) the reveal has shown, which the freeze no longer hides. */
+	revealed?: ReadonlySet<string>;
 };
 
 type Solve = { at: number; minutes: number | null };
@@ -71,7 +73,8 @@ function scoreCell(
 	subs: ScoreSubmission[],
 	queries: ScoreQuery[],
 	problem: ScoreProblem,
-	o: ScoreOptions
+	o: ScoreOptions,
+	revealed: boolean
 ): { cell: Cell; solve: Solve | null; penalty: number; samples: boolean } {
 	let attempts = 0;
 	let pending = 0;
@@ -80,7 +83,10 @@ function scoreCell(
 	for (const s of subs) {
 		if (s.afterContest) continue;
 		const frozen =
-			o.freezeAtMs !== null && s.contestTimeMs !== null && s.contestTimeMs >= o.freezeAtMs;
+			!revealed &&
+			o.freezeAtMs !== null &&
+			s.contestTimeMs !== null &&
+			s.contestTimeMs >= o.freezeAtMs;
 		// Held and unjudged submissions don't count toward penalties until a judge decides.
 		if (frozen || s.state !== 'done' || !s.published || s.verdict === null) {
 			pending++;
@@ -184,7 +190,8 @@ export function score(
 		for (const p of input.problems) {
 			const subs = byCell.get(`${t.id}/${p.id}`);
 			if (!subs) continue;
-			const r = scoreCell(subs, queriesByCell.get(`${t.id}/${p.id}`) ?? [], p, o);
+			const key = `${t.id}/${p.id}`;
+			const r = scoreCell(subs, queriesByCell.get(key) ?? [], p, o, !!o.revealed?.has(key));
 			row.cells[p.id] = r.cell;
 			if (p.sampleTieBreaker && r.samples) row.samples++;
 			if (!r.solve) continue;

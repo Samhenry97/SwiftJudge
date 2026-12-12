@@ -228,8 +228,14 @@ func (j *Judge) runInteractive(jb job, t TestRef, limitMs int, failingOnly bool)
 			p[2].r.Close()
 		})
 	}
+	// When the agent cut the submission off for too much output. The interactor sees its input end
+	// after that and may reject the answer, but the output limit is what ended the exchange.
+	var cutAt atomic.Int64
 	fromSub := &relay{from: "s", src: p[0].r, dst: p[1].w, log: log, last: &last,
-		limit: int64(jb.limits.OutputKb) * 1024, onOver: stop}
+		limit: int64(jb.limits.OutputKb) * 1024, onOver: func() {
+			cutAt.Store(time.Now().UnixNano())
+			stop()
+		}}
 	fromInt := &relay{from: "i", src: p[2].r, dst: p[3].w, log: log, last: &last}
 	var relays sync.WaitGroup
 	relays.Add(2)
@@ -284,7 +290,8 @@ func (j *Judge) runInteractive(jb job, t TestRef, limitMs int, failingOnly bool)
 	}
 	feedbackMsg := strings.TrimSpace(string(readHead(filepath.Join(feedback, "judgemessage.txt"), 2048)))
 	intOut := strings.TrimSpace(string(readHead(filepath.Join(hdir, "interactor.txt"), 2048)))
-	if idle && subVerdict == "TLE" {
+	cutOff := fromSub.over.Load() && cutAt.Load() <= ie.at.UnixNano()
+	if (idle && subVerdict == "TLE") || cutOff {
 		// The agent ended the exchange, so whatever the interactor said after that doesn't count.
 		r.Verdict, r.Message = subVerdict, subMsg
 	} else {

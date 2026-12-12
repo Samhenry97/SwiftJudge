@@ -1,14 +1,13 @@
-import { env } from 'cloudflare:workers';
 import { loadContest } from '#lib/server/auth.ts';
 import { problemName } from '#lib/letters.ts';
-import { recentQueries } from '#lib/server/judging/testbox.ts';
+import { KEPT, recentQueries } from '#lib/server/judging/testbox.ts';
 import { contestProblems, problemVersions, teams } from '#lib/server/db/schema.ts';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { PageServerLoad } from './$types';
 
 const PAGE = 50;
 
-/** Every test box query in the contest, so judges can see how a team worked a problem out. */
+/** The contest's test box queries, newest first. Older ones keep only their time. */
 export const load: PageServerLoad = async (event) => {
 	const { contest } = await loadContest(event, event.params.slug, ['judge', 'contest_admin']);
 	const db = event.locals.db;
@@ -35,7 +34,6 @@ export const load: PageServerLoad = async (event) => {
 	};
 	const rows = await recentQueries(
 		db,
-		env.FILES,
 		{
 			contestId: contest.id,
 			who: filter.teamId ? { contestId: contest.id, teamId: filter.teamId } : undefined,
@@ -54,6 +52,7 @@ export const load: PageServerLoad = async (event) => {
 	const problemNames = new Map(problems.map((p) => [p.id, problemName(p.letter, p.title)]));
 	return {
 		problems,
+		kept: KEPT,
 		filter,
 		team: filter.teamId ? (teamName.get(filter.teamId) ?? null) : null,
 		rows: rows.map((r) => ({

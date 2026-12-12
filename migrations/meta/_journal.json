@@ -85,6 +85,27 @@
       "when": 1797100000000,
       "tag": "0011_unofficial_teams",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797200000000,
+      "tag": "0012_contest_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797300000000,
+      "tag": "0013_cover_sponsors",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797400000000,
+      "tag": "0014_testbox_counts",
+      "breakpoints": true
     }
   ]
 }

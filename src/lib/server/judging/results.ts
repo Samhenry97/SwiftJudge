@@ -91,11 +91,7 @@ async function itemVersion(db: Db, h: Handout): Promise<number | null> {
  * Everything the agent needs for a job, and the blob hashes it must have. Returns an error
  * message when the job can't be judged at all, which becomes a Judging Error.
  */
-export async function buildRequest(
-	db: Db,
-	h: Handout,
-	getText: (hash: string) => Promise<string | null>
-): Promise<Built | { error: string }> {
+export async function buildRequest(db: Db, h: Handout): Promise<Built | { error: string }> {
 	if (h.test) {
 		const t = h.test;
 		const [versionRow] = await db
@@ -113,20 +109,18 @@ export async function buildRequest(
 			versionRow,
 			settings,
 			languageId: t.languageId,
-			source: t.source
+			sourceHash: t.sourceHash
 		});
 	}
 	const ctx = await loadContext(db, h.submissionId, await itemVersion(db, h));
 	if (!ctx) return { error: 'The submission or its problem version is missing.' };
-	const source = await getText(ctx.sub.sourceHash);
-	if (source === null) return { error: 'The source file is missing from storage.' };
 	const built = await requestFor(db, {
 		problemId: ctx.sub.problemId,
 		version: ctx.version,
 		versionRow: ctx.versionRow,
 		settings: ctx.settings,
 		languageId: ctx.sub.languageId,
-		source
+		sourceHash: ctx.sub.sourceHash
 	});
 	return 'error' in built ? built : { ...built, teamId: ctx.sub.teamId };
 }
@@ -151,10 +145,11 @@ async function requestFor(
 		versionRow: typeof problemVersions.$inferSelect;
 		settings: Settings;
 		languageId: string;
-		source: string;
+		/** In R2 under its hash, like every stored source. */
+		sourceHash: string;
 	}
 ): Promise<Built | { error: string }> {
-	const { versionRow, settings, source } = j;
+	const { versionRow, settings } = j;
 	const programs = judgingPrograms(versionRow.kind, versionRow.programs);
 	if (versionRow.kind === 'interactive' && !programs.interactor) {
 		return { error: 'This interactive problem has no interactor.' };
@@ -178,7 +173,7 @@ async function requestFor(
 		kind: versionRow.kind,
 		submission: {
 			sourceName: lang.sourceName,
-			source,
+			sourceHash: j.sourceHash,
 			compileCmd: lang.compileCmd,
 			runCmd: lang.runCmd,
 			maxProcesses: lang.maxProcesses
@@ -194,7 +189,7 @@ async function requestFor(
 		tests: tests.map((t) => ({ ord: t.ord, inputHash: t.inputHash, answerHash: t.answerHash })),
 		keepOutputBytes: KEEP_OUTPUT_BYTES
 	};
-	const files = tests.flatMap((t) => [t.inputHash, t.answerHash]);
+	const files = [j.sourceHash, ...tests.flatMap((t) => [t.inputHash, t.answerHash])];
 	for (const role of ['checker', 'interactor'] as const) {
 		const ref = programs[role as keyof typeof programs];
 		if (!ref) continue;

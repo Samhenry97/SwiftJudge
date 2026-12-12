@@ -34,6 +34,7 @@ export const load: PageServerLoad = async (event) => {
 	return {
 		clock: clockState(clock, Date.now()),
 		unfrozenAt: contest.unfrozenAt,
+		revealing: contest.reveal !== null,
 		namesShownAt: contest.namesShownAt,
 		maskNames: settings.maskNames
 	};
@@ -188,7 +189,7 @@ export const actions: Actions = {
 		if (on === (s.contest.unfrozenAt !== null)) return fail(400, { error: 'Nothing to change.' });
 		await commit(
 			s,
-			[setContest(s, { unfrozenAt: on ? s.now : null })],
+			[setContest(s, { unfrozenAt: on ? s.now : null, reveal: null })],
 			on ? 'board.unfrozen' : 'board.refrozen'
 		);
 		return { done: on ? 'Unfrozen.' : 'Frozen again.' };

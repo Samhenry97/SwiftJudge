@@ -2,9 +2,9 @@ import { fail, redirect } from '@sveltejs/kit';
 import { env } from 'cloudflare:workers';
 import { desc, eq } from 'drizzle-orm';
 import { problemVersions } from '#lib/server/db/schema.ts';
-import { getBlobText, putBlob } from '#lib/server/blobs.ts';
+import { getBlobPreview, putBlob } from '#lib/server/blobs.ts';
 import { activityRow } from '#lib/server/activity.ts';
-import { field } from '#lib/server/forms.ts';
+import { field, sourceField } from '#lib/server/forms.ts';
 import { listLanguages } from '#lib/server/languages.ts';
 import { actorId, getTests, getVersion, loadProblem, runBatch } from '#lib/server/problems.ts';
 import { checkSource, languageAvailable } from '#lib/server/judging/submit.ts';
@@ -19,6 +19,7 @@ import {
 	solutionWrites
 } from '#lib/server/solutions.ts';
 import { isExpectedVerdict, MAX_SOLUTION_BYTES } from '#lib/solutions.ts';
+import { formatSize } from '#lib/format.ts';
 import { effectiveLimits, resolveSettings, SYSTEM_DEFAULTS } from '#lib/settings.ts';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
@@ -51,9 +52,10 @@ export const load: PageServerLoad = async (event) => {
 	const run = runId && runs ? await room().testRun(PRACTICE_ROOM, problem.id, runId) : null;
 	let detail = null;
 	if (run) {
-		const [tests, version] = await Promise.all([
+		const [tests, version, source] = await Promise.all([
 			getTests(db, problem.id, run.version),
-			getVersion(db, problem.id, run.version)
+			getVersion(db, problem.id, run.version),
+			getBlobPreview(run.sourceHash)
 		]);
 		const names = new Map(tests.map((t) => [t.ord, t]));
 		const lang = langs.find((l) => l.id === run.languageId);
@@ -69,7 +71,9 @@ export const load: PageServerLoad = async (event) => {
 			version: run.version,
 			interactive: version?.kind === 'interactive',
 			language: lang?.name ?? run.languageId,
-			source: run.source,
+			source: source?.text ?? '',
+			sourceSize: run.sourceSize,
+			sourceCut: !!source?.cut,
 			state: run.state,
 			expected: run.expected,
 			createdAt: run.createdAt,
@@ -143,7 +147,7 @@ export const actions: Actions = {
 	run: async (event) => {
 		const { db, viewer, problem, form, version, versionRow } = await setup(event);
 		const languageId = field(form, 'language', 40);
-		const source = field(form, 'source', 2_000_000);
+		const source = sourceField(form);
 		const keep = { languageId, source };
 		if (!versionRow) return fail(400, { ...keep, runError: 'That version is missing.' });
 		const settings = resolveSettings(SYSTEM_DEFAULTS, null, versionRow.settings);
@@ -152,13 +156,15 @@ export const actions: Actions = {
 			return fail(400, { ...keep, runError: 'Choose a language this problem allows.' });
 		const bad = checkSource(source, settings);
 		if (bad) return fail(400, { ...keep, runError: bad });
+		const blob = await putBlob(source, 'text/plain');
 		const r = await start(
 			[
 				{
 					problemId: problem.id,
 					version,
 					languageId,
-					source,
+					sourceHash: blob.hash,
+					sourceSize: blob.size,
 					label: field(form, 'label', 100).trim() || 'Pasted code',
 					solutionId: null,
 					expected: null
@@ -178,21 +184,16 @@ export const actions: Actions = {
 			? await getSolutions(db, problem.id, ids)
 			: await listSolutions(db, problem.id);
 		if (!sols.length) return fail(400, { solutionError: 'There are no solutions to run.' });
-		const specs: TestRunSpec[] = [];
-		for (const s of sols) {
-			const source = await getBlobText(s.sourceHash);
-			if (source === null)
-				return fail(400, { solutionError: `The source of ${s.name} is missing from storage.` });
-			specs.push({
-				problemId: problem.id,
-				version,
-				languageId: s.languageId,
-				source,
-				label: s.name,
-				solutionId: s.id,
-				expected: s.expected
-			});
-		}
+		const specs: TestRunSpec[] = sols.map((s) => ({
+			problemId: problem.id,
+			version,
+			languageId: s.languageId,
+			sourceHash: s.sourceHash,
+			sourceSize: s.sourceSize,
+			label: s.name,
+			solutionId: s.id,
+			expected: s.expected
+		}));
 		const r = await start(specs, actorId(viewer));
 		if ('error' in r) return fail(400, { solutionError: r.error });
 		redirect(303, r.ids.length === 1 ? `?run=${r.ids[0]}` : '?');
@@ -203,7 +204,7 @@ export const actions: Actions = {
 		const name = field(form, 'name', 200).trim();
 		const expected = field(form, 'expected', 10);
 		const languageId = field(form, 'language', 40);
-		const source = field(form, 'source', 2_000_000);
+		const source = sourceField(form);
 		const keep = { languageId, source, name, expected };
 		const bad = solutionNameError(name);
 		if (bad) return fail(400, { ...keep, saveError: bad });
@@ -214,7 +215,10 @@ export const actions: Actions = {
 		if (!source.trim()) return fail(400, { ...keep, saveError: 'The code box is empty.' });
 		const blob = await putBlob(source, 'text/plain');
 		if (blob.size > MAX_SOLUTION_BYTES)
-			return fail(400, { ...keep, saveError: 'Solutions can be at most 256 KB.' });
+			return fail(400, {
+				...keep,
+				saveError: `Solutions can be at most ${formatSize(MAX_SOLUTION_BYTES)}.`
+			});
 		const existing = await listSolutions(db, problem.id);
 		if (existing.some((s) => s.name === name))
 			return fail(400, {

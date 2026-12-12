@@ -170,7 +170,8 @@ pre,
  */
 :root:has(.solve-layout) {
 	--content: 112rem;
-}.narrow {
+}
+.narrow {
 	max-width: 26rem;
 }
 /* Long text keeps the page's left edge but stops at a readable line length. */
@@ -453,5 +454,37 @@ textarea::placeholder {
 	* {
 		transition: none !important;
 		animation: none !important;
+	}
+}
+
+/*
+ * Print (PLAN.md section 12): always light, whatever the screen uses, and without the site's
+ * header, footer and tabs. Mark anything else to leave off paper with .no-print.
+ */
+@media print {
+	:root,
+	:root[data-theme='dark'] {
+		color-scheme: light;
+	}
+	body {
+		background: #fff;
+	}
+	body > * > header,
+	body > * > footer,
+	header.bar,
+	nav.tabs,
+	nav.subtabs,
+	nav.letters,
+	.no-print {
+		display: none !important;
+	}
+	.card {
+		box-shadow: none;
+	}
+	.page-break {
+		break-before: page;
+	}
+	.keep-together {
+		break-inside: avoid;
 	}
 }

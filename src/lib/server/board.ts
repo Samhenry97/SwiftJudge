@@ -3,7 +3,9 @@
  * sends each socket only what its viewer may see: staff get both boards with real names, teams
  * and the audience get the public board, masked when masking is on.
  */
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, notExists, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
+import { runBatch } from './problems.ts';
 import type { Db } from './db/index.ts';
 import {
 	announcements,
@@ -77,7 +79,15 @@ export type BoardState = {
 	/** Submissions held for a judge, and those that ended in Judging Error, newest first. */
 	held: StaffItem[];
 	judgeErrors: StaffItem[];
+	/**
+	 * Cells with results the freeze still hides from the public board, as `teamId/problemId`.
+	 * Empty once the board is unfrozen. The reveal shows these one at a time.
+	 */
+	hiddenCells: Set<string>;
 };
+
+/** New results to score with instead of the stored ones, by submission ID, for a rejudge preview. */
+export type VerdictOverrides = Map<string, { verdict: string | null; samplesPassed: boolean }>;
 
 type TeamRow = {
 	id: string;
@@ -123,8 +133,12 @@ export function newAliases(
 	return out;
 }
 
-/** Gives every team without an alias one. Run only inside the contest room, one at a time. */
-export async function ensureAliases(db: Db, contestId: string) {
+/**
+ * Gives every team without an alias one. Two board rebuilds in the room can run this at once,
+ * so the writes go in one batch, and each only lands if the team still has no alias and nobody
+ * else in the contest has that alias. If another run got there first, it tries again.
+ */
+export async function ensureAliases(db: Db, contestId: string, tries = 3): Promise<number> {
 	const [list, divs] = await Promise.all([
 		db
 			.select({
@@ -145,17 +159,36 @@ export async function ensureAliases(db: Db, contestId: string) {
 		divs.flatMap((d) => (d.prefix ? [[d.id, d.prefix] as const] : []))
 	);
 	const fresh = newAliases(list, prefixes);
-	for (const [id, alias] of fresh) {
-		await db
-			.update(teams)
-			.set({ alias })
-			.where(and(eq(teams.id, id), isNull(teams.alias)));
-	}
-	return fresh.size;
+	if (!fresh.size) return 0;
+	const taken = alias(teams, 'taken');
+	const results = await runBatch(
+		db,
+		[...fresh].map(([id, a]) =>
+			db
+				.update(teams)
+				.set({ alias: a })
+				.where(
+					and(
+						eq(teams.id, id),
+						isNull(teams.alias),
+						notExists(
+							db
+								.select({ one: sql`1` })
+								.from(taken)
+								.where(and(eq(taken.contestId, contestId), eq(taken.alias, a)))
+						)
+					)
+				)
+		)
+	);
+	const written = results.reduce((n, r) => n + ((r as D1Result).meta?.changes ?? 0), 0);
+	if (written < fresh.size && tries > 1)
+		return written + (await ensureAliases(db, contestId, tries - 1));
+	return written;
 }
 
 /** Contest submissions that passed every sample test, for the sample tie-breaker. */
-async function sampleResults(db: Db, contestId: string): Promise<Set<string>> {
+export async function sampleResults(db: Db, contestId: string): Promise<Set<string>> {
 	const rows = await db
 		.select({
 			id: testResults.submissionId,
@@ -176,94 +209,99 @@ async function sampleResults(db: Db, contestId: string): Promise<Set<string>> {
 	return new Set(rows.filter((r) => Number(r.ok) === 1).map((r) => r.id));
 }
 
-/** Everything the boards need, read from D1. */
-export async function buildBoards(db: Db, contestId: string): Promise<BoardState | null> {
+/**
+ * Everything the boards need, read from D1. With `overrides`, those submissions are scored with
+ * the given results instead, as if they were published: the board a rejudge would make.
+ */
+export async function buildBoards(
+	db: Db,
+	contestId: string,
+	overrides?: VerdictOverrides
+): Promise<BoardState | null> {
 	const [c] = await db.select().from(contests).where(eq(contests.id, contestId));
 	if (!c) return null;
 	const settings = resolveSettings(SYSTEM_DEFAULTS, c.settings, null);
-	if (settings.maskNames) await ensureAliases(db, contestId);
-	const [pauses, teamList, divs, probs, subs, samplesOk, queries, clars, notices] =
-		await Promise.all([
-			loadPauses(db, contestId),
-			db
-				.select({
-					id: teams.id,
-					name: teams.name,
-					affiliation: teams.affiliation,
-					alias: teams.alias,
-					divisionId: teams.divisionId,
-					extensionMs: teams.extensionMs,
-					unofficial: teams.unofficial
-				})
-				.from(teams)
-				.where(eq(teams.contestId, contestId)),
-			db
-				.select({ id: divisions.id, name: divisions.name })
-				.from(divisions)
-				.where(eq(divisions.contestId, contestId))
-				.orderBy(divisions.name),
-			db
-				.select({
-					id: contestProblems.problemId,
-					letter: contestProblems.letter,
-					divisions: contestProblems.divisions,
-					settings: problemVersions.settings
-				})
-				.from(contestProblems)
-				.innerJoin(
-					problemVersions,
-					and(
-						eq(problemVersions.problemId, contestProblems.problemId),
-						eq(problemVersions.version, contestProblems.version)
-					)
+	if (settings.maskNames && !overrides) await ensureAliases(db, contestId);
+	const [pauses, teamList, divs, probs, subs, queries, clars, notices] = await Promise.all([
+		loadPauses(db, contestId),
+		db
+			.select({
+				id: teams.id,
+				name: teams.name,
+				affiliation: teams.affiliation,
+				alias: teams.alias,
+				divisionId: teams.divisionId,
+				extensionMs: teams.extensionMs,
+				unofficial: teams.unofficial
+			})
+			.from(teams)
+			.where(eq(teams.contestId, contestId)),
+		db
+			.select({ id: divisions.id, name: divisions.name })
+			.from(divisions)
+			.where(eq(divisions.contestId, contestId))
+			.orderBy(divisions.name),
+		db
+			.select({
+				id: contestProblems.problemId,
+				letter: contestProblems.letter,
+				divisions: contestProblems.divisions,
+				settings: problemVersions.settings
+			})
+			.from(contestProblems)
+			.innerJoin(
+				problemVersions,
+				and(
+					eq(problemVersions.problemId, contestProblems.problemId),
+					eq(problemVersions.version, contestProblems.version)
 				)
-				.where(eq(contestProblems.contestId, contestId))
-				.orderBy(sql`length(${contestProblems.letter})`, contestProblems.letter),
-			db
-				.select({
-					id: submissions.id,
-					teamId: submissions.teamId,
-					problemId: submissions.problemId,
-					state: submissions.state,
-					verdict: submissions.verdict,
-					published: submissions.published,
-					contestTimeMs: submissions.contestTimeMs,
-					afterContest: submissions.afterContest,
-					createdAt: submissions.createdAt
-				})
-				.from(submissions)
-				.where(eq(submissions.contestId, contestId)),
-			sampleResults(db, contestId),
-			db
-				.select({
-					teamId: testboxQueries.teamId,
-					problemId: testboxQueries.problemId,
-					contestTimeMs: testboxQueries.contestTimeMs,
-					createdAt: testboxQueries.createdAt
-				})
-				.from(testboxQueries)
-				.where(eq(testboxQueries.contestId, contestId)),
-			db
-				.select({
-					id: clarifications.id,
-					teamId: clarifications.teamId,
-					problemId: clarifications.problemId,
-					question: clarifications.question,
-					answer: clarifications.answer,
-					public: clarifications.public,
-					createdAt: clarifications.createdAt,
-					answeredAt: clarifications.answeredAt
-				})
-				.from(clarifications)
-				.where(eq(clarifications.contestId, contestId))
-				.orderBy(desc(clarifications.createdAt)),
-			db
-				.select({ id: announcements.id, body: announcements.body, at: announcements.at })
-				.from(announcements)
-				.where(eq(announcements.contestId, contestId))
-				.orderBy(desc(announcements.at))
-				.limit(FEED_NOTICES)
-		]);
+			)
+			.where(eq(contestProblems.contestId, contestId))
+			.orderBy(sql`length(${contestProblems.letter})`, contestProblems.letter),
+		db
+			.select({
+				id: submissions.id,
+				teamId: submissions.teamId,
+				problemId: submissions.problemId,
+				state: submissions.state,
+				verdict: submissions.verdict,
+				published: submissions.published,
+				contestTimeMs: submissions.contestTimeMs,
+				afterContest: submissions.afterContest,
+				createdAt: submissions.createdAt
+			})
+			.from(submissions)
+			.where(eq(submissions.contestId, contestId)),
+		db
+			.select({
+				teamId: testboxQueries.teamId,
+				problemId: testboxQueries.problemId,
+				contestTimeMs: testboxQueries.contestTimeMs,
+				createdAt: testboxQueries.createdAt
+			})
+			.from(testboxQueries)
+			.where(eq(testboxQueries.contestId, contestId)),
+		db
+			.select({
+				id: clarifications.id,
+				teamId: clarifications.teamId,
+				problemId: clarifications.problemId,
+				question: clarifications.question,
+				answer: clarifications.answer,
+				public: clarifications.public,
+				createdAt: clarifications.createdAt,
+				answeredAt: clarifications.answeredAt
+			})
+			.from(clarifications)
+			.where(eq(clarifications.contestId, contestId))
+			.orderBy(desc(clarifications.createdAt)),
+		db
+			.select({ id: announcements.id, body: announcements.body, at: announcements.at })
+			.from(announcements)
+			.where(eq(announcements.contestId, contestId))
+			.orderBy(desc(announcements.at))
+			.limit(FEED_NOTICES)
+	]);
 
 	const clock: ClockInput = {
 		startsAt: c.startsAt,
@@ -283,6 +321,10 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 			sampleTieBreaker: s.sampleTieBreaker
 		};
 	});
+	// The sample tie-breaker reads every sample result, so only when some problem uses it.
+	const samplesOk = problems.some((p) => p.sampleTieBreaker)
+		? await sampleResults(db, contestId)
+		: new Set<string>();
 	const masked =
 		settings.maskNames &&
 		c.namesShownAt === null &&
@@ -306,9 +348,14 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 	const common = {
 		problems,
 		divisions: divs,
-		submissions: subs.flatMap((s) =>
-			s.teamId ? [{ ...s, teamId: s.teamId, samplesPassed: samplesOk.has(s.id) }] : []
-		),
+		submissions: subs.flatMap((s) => {
+			if (!s.teamId) return [];
+			const o = overrides?.get(s.id);
+			if (o) {
+				return [{ ...s, teamId: s.teamId, state: 'done', published: true, ...o }];
+			}
+			return [{ ...s, teamId: s.teamId, samplesPassed: samplesOk.has(s.id) }];
+		}),
 		queries: queries.flatMap((q) => (q.teamId ? [{ ...q, teamId: q.teamId }] : []))
 	};
 	const options = {
@@ -321,10 +368,24 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 		{ ...options, freezeAtMs: null }
 	);
 	const freezes = c.freezeAtMs !== null && c.unfrozenAt === null && c.startsAt !== null;
+	const revealed = new Set(freezes ? (c.reveal?.cells ?? []) : []);
 	const pub = score(
 		{ ...common, teams: shown, order: (t) => t.name },
-		{ ...options, freezeAtMs: freezes ? c.freezeAtMs : null }
+		{ ...options, freezeAtMs: freezes ? c.freezeAtMs : null, revealed }
 	);
+	if (freezes && c.reveal) {
+		const [teamId, problemId] = c.reveal.last?.split('/') ?? [];
+		pub.reveal = { last: teamId && problemId ? { teamId, problemId } : null };
+	}
+	const hiddenCells = new Set<string>();
+	if (freezes) {
+		for (const s of subs) {
+			if (!s.teamId || s.afterContest || s.contestTimeMs === null) continue;
+			if (s.contestTimeMs < c.freezeAtMs!) continue;
+			const k = `${s.teamId}/${s.problemId}`;
+			if (!revealed.has(k)) hiddenCells.add(k);
+		}
+	}
 	const teamSubmissions = new Map<string, FeedSubmission[]>();
 	for (const s of [...subs].sort((a, b) => (a.id < b.id ? 1 : -1))) {
 		if (!s.teamId) continue;
@@ -364,8 +425,25 @@ export async function buildBoards(db: Db, contestId: string): Promise<BoardState
 		clarifications: clars,
 		announcements: notices,
 		held,
-		judgeErrors
+		judgeErrors,
+		hiddenCells
 	};
+}
+
+/**
+ * The reveal's next cell (section 9.2): the lowest team on the public board that still has hidden
+ * results, and its first such problem. Unofficial teams sit at the bottom, so they go first. Null
+ * when nothing is hidden.
+ */
+export function nextRevealCell(state: BoardState): string | null {
+	const rows = state.public.rows;
+	for (let i = rows.length - 1; i >= 0; i--) {
+		for (const p of state.public.problems) {
+			const k = `${rows[i].teamId}/${p.id}`;
+			if (state.hiddenCells.has(k)) return k;
+		}
+	}
+	return null;
 }
 
 /** Clarifications one team may see. Answers sent to everyone never say who asked. */

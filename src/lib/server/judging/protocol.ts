@@ -5,9 +5,9 @@
 
 export type AgentProgram = {
 	sourceName: string;
-	/** Inline source, for submissions. */
+	/** Inline source. The site always sends a hash now, so sources of any size stay out of the JSON. */
 	source?: string;
-	/** Cached blob, for checkers and other problem programs. */
+	/** Cached file. The slot uploads it first if the agent lacks it. */
 	sourceHash?: string;
 	extraFiles?: { name: string; hash: string }[];
 	compileCmd: string[] | null;

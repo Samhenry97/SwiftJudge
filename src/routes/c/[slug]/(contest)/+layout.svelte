@@ -173,6 +173,9 @@
 			? [{ href: `${base}/board`, label: 'Scoreboard' }]
 			: []),
 		...(data.staff ? [{ href: `${base}/judge`, label: 'Judge', count: openClars }] : []),
+		...(data.staff || data.role === 'runner'
+			? [{ href: `${base}/balloons`, label: 'Balloons' }]
+			: []),
 		...(data.canManage ? [{ href: `${base}/admin`, label: 'Manage' }] : [])
 	]);
 	// On a problem page the tabs give way to the letters, so you can move between problems.

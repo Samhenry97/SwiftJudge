@@ -7,7 +7,6 @@
 
 	let { data }: PageProps = $props();
 	rememberFilters(['team']);
-	const base = $derived(`/c/${data.contest.slug}/judge/queries`);
 	const teamLink = (teamId: string | null) => {
 		const p = new URLSearchParams();
 		if (data.filter.problemId) p.set('problem', data.filter.problemId);
@@ -51,12 +50,16 @@
 						</span>
 						{#if q.verdict !== 'AC'}<VerdictTag verdict={q.verdict} />{/if}
 					</p>
-					<div class="io">
-						<a class="label" href="{base}/{q.id}/input">Team sent</a>
-						<a class="label" href="{base}/{q.id}/output">Program printed</a>
-						<pre>{q.input}{q.inputCut ? '\n...' : ''}</pre>
-						<pre>{q.output}{q.outputCut ? '\n...' : ''}</pre>
-					</div>
+					{#if q.input === null}
+						<p class="dim">Not kept. Each team keeps its last {data.kept} queries per problem.</p>
+					{:else}
+						<div class="io">
+							<span class="label">Team sent</span>
+							<span class="label">Program printed</span>
+							<pre>{q.input}{q.inputCut ? '\n...' : ''}</pre>
+							<pre>{q.output}{q.outputCut ? '\n...' : ''}</pre>
+						</div>
+					{/if}
 				</li>
 			{/each}
 		</ul>
@@ -93,6 +96,7 @@
 	.label {
 		font-size: 0.75rem;
 		font-weight: 600;
+		color: var(--text-dim);
 	}
 	.io {
 		display: grid;

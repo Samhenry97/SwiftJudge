@@ -19,6 +19,7 @@
 		ticketUrl="/a/{page.params.token}/live"
 		projector={data.projector}
 		theme={data.theme}
+		sponsors={data.sponsors}
 	/>
 	{#if !data.projector}
 		<p class="dim more"><a href="?projector">Projector mode</a></p>

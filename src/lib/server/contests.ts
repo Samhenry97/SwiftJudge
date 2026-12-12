@@ -10,6 +10,7 @@ import {
 	submissions,
 	teams
 } from './db/schema.ts';
+import { copySponsors, listSponsors } from './sponsors.ts';
 import { clockState, problemsOpen, type ClockInput } from '../clock.ts';
 import { activityRow } from './activity.ts';
 import { clockOf } from './clock.ts';
@@ -341,9 +342,10 @@ export async function duplicateContest(
 	input: ContestFields
 ) {
 	const id = ulid();
-	const [divs, probs] = await Promise.all([
+	const [divs, probs, sponsorList] = await Promise.all([
 		db.select().from(divisions).where(eq(divisions.contestId, source.id)),
-		db.select().from(contestProblems).where(eq(contestProblems.contestId, source.id))
+		db.select().from(contestProblems).where(eq(contestProblems.contestId, source.id)),
+		listSponsors(db, source.id)
 	]);
 	const divisionIds = new Map(divs.map((d) => [d.id, ulid()]));
 	await db.batch([
@@ -355,9 +357,11 @@ export async function duplicateContest(
 			durationMs: source.durationMs,
 			freezeAtMs: source.freezeAtMs,
 			settings: source.settings,
+			cover: source.cover,
 			audienceToken: randomToken(),
 			createdBy: viewer.account.id
 		}),
+		...copySponsors(db, sponsorList, id),
 		...divs.map((d) =>
 			db.insert(divisions).values({
 				id: divisionIds.get(d.id)!,

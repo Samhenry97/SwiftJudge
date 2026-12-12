@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // interactiveRequest has an interactor that sends "ping", expects "pong" back, then accepts.
@@ -143,6 +144,36 @@ func TestInteractiveOutputLimit(t *testing.T) {
 	req.Limits.OutputKb = 64
 	res := f.j.Run(req)
 	if res.Verdict != "OLE" {
+		t.Fatalf("%+v", res)
+	}
+}
+
+// The interactor rejected the answer and quit, then the submission kept writing into the closed
+// pipe until it went over the limit. The interactor decided first, so it's a wrong answer.
+func TestInteractorRejectsBeforeOutputLimit(t *testing.T) {
+	f := newFixture(t)
+	f.sb.run = func(spec RunSpec, dir string) Meta { return Meta{} }
+	rejected := make(chan struct{})
+	f.sb.start = func(spec RunSpec, dir string, stdin io.Reader, stdout io.Writer) Meta {
+		if spec.Box == helperBox {
+			stdin.Read(make([]byte, 1))
+			defer close(rejected)
+			return Meta{Status: "RE", ExitCode: 43}
+		}
+		stdout.Write([]byte("1\n"))
+		<-rejected
+		time.Sleep(20 * time.Millisecond)
+		chunk := []byte(strings.Repeat("x", 4096))
+		for {
+			if _, err := stdout.Write(chunk); err != nil {
+				return Meta{Status: "SG", Signal: 13}
+			}
+		}
+	}
+	req := f.interactiveRequest(t, 1)
+	req.Limits.OutputKb = 64
+	res := f.j.Run(req)
+	if res.Verdict != "WA" {
 		t.Fatalf("%+v", res)
 	}
 }

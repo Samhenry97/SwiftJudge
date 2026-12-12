@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
 	import VerdictTag from '#lib/components/VerdictTag.svelte';
-	import { formatTime } from '#lib/format.ts';
+	import { formatSize, formatTime } from '#lib/format.ts';
 	import { VERDICT_NAMES, isVerdict } from '#lib/verdicts.ts';
 	import type { PageProps } from './$types';
 
@@ -68,7 +68,10 @@
 	{/if}
 
 	<h2>Your code</h2>
-	<pre class="block code">{data.source}</pre>
+	<pre class="block code">{data.source.text}</pre>
+	{#if data.source.cut}
+		<p class="dim">This shows the start. The whole file is {formatSize(data.source.size)}.</p>
+	{/if}
 </div>
 
 <style>

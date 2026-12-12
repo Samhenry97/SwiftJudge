@@ -14,6 +14,7 @@ import {
 	submissions,
 	teams
 } from '../db/schema.ts';
+import { formatSize } from '../../format.ts';
 import { ulid } from '../ids.ts';
 import { resolveSettings, SYSTEM_DEFAULTS, type Settings } from '../../settings.ts';
 import { PRACTICE_ROOM, rateLimitWait } from './rules.ts';
@@ -50,7 +51,7 @@ export function checkSource(source: string, settings: Settings): string | null {
 	if (!source.trim()) return 'Your source file is empty.';
 	const bytes = new TextEncoder().encode(source).byteLength;
 	const maxKb = settings.rateLimits.sourceKb;
-	if (bytes > maxKb * 1024) return `Source files can be at most ${maxKb} KB.`;
+	if (bytes > maxKb * 1024) return `Source files can be at most ${formatSize(maxKb * 1024)}.`;
 	return null;
 }
 

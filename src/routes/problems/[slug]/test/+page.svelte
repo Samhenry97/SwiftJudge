@@ -5,7 +5,7 @@
 	import SubmitForm from '#lib/components/SubmitForm.svelte';
 	import TestResults from '#lib/components/TestResults.svelte';
 	import VerdictTag from '#lib/components/VerdictTag.svelte';
-	import { formatTime } from '#lib/format.ts';
+	import { formatSize, formatTime } from '#lib/format.ts';
 	import { EXPECTED_VERDICTS } from '#lib/solutions.ts';
 	import { VERDICT_NAMES } from '#lib/verdicts.ts';
 	import type { PageProps } from './$types';
@@ -255,6 +255,9 @@
 		<details>
 			<summary>Code</summary>
 			<pre class="block">{d.source}</pre>
+			{#if d.sourceCut}
+				<p class="dim">This shows the start. The whole file is {formatSize(d.sourceSize)}.</p>
+			{/if}
 		</details>
 	</section>
 {/if}

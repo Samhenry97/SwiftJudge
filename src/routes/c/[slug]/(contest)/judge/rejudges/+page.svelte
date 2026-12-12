@@ -60,6 +60,38 @@
 							</li>
 						{/each}
 					</ul>
+					{#if r.moves.length}
+						<p>
+							The judge board would change for {r.moves.length} team{r.moves.length === 1
+								? ''
+								: 's'}:
+						</p>
+						<div class="table-wrap">
+							<table class="table moves">
+								<thead>
+									<tr><th>Team</th><th>Place</th><th>Solved</th><th>Penalty</th></tr>
+								</thead>
+								<tbody>
+									{#each r.moves as m (m.teamId)}
+										<tr>
+											<td>{m.name}{m.unofficial ? ' (unofficial)' : ''}</td>
+											{#each [m.rank, m.score, m.penalty] as [a, b], i (i)}
+												<td
+													class="num"
+													class:up={i === 0 ? b < a : b > a}
+													class:down={i === 0 ? b > a : b < a}
+												>
+													{a === b ? a : `${a} to ${b}`}
+												</td>
+											{/each}
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{:else}
+						<p class="dim">No team's place, solves or penalty would change.</p>
+					{/if}
 				{:else}
 					<p>No verdicts would change.</p>
 				{/if}
@@ -111,5 +143,15 @@
 	}
 	.item .row {
 		gap: 0.5rem;
+	}
+	.moves {
+		margin-bottom: 1rem;
+	}
+	/* Penalty going up is bad, so only place and solves get the colours that read as better. */
+	.moves td.up:nth-child(-n + 3) {
+		color: var(--verdict-accepted);
+	}
+	.moves td.down:nth-child(-n + 3) {
+		color: var(--verdict-wrong);
 	}
 </style>

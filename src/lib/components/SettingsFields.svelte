@@ -353,6 +353,21 @@
 				</select>
 			</label>
 			<label class="field">
+				<span>Balloons for solves during the freeze</span>
+				<select
+					name="balloonsDuringFreeze"
+					value={own.balloonsDuringFreeze === undefined
+						? ''
+						: own.balloonsDuringFreeze
+							? 'yes'
+							: 'no'}
+				>
+					<option value="">Inherit ({yesNo(inherited.balloonsDuringFreeze)})</option>
+					<option value="yes">Yes</option>
+					<option value="no">No</option>
+				</select>
+			</label>
+			<label class="field">
 				<span>Projector colours</span>
 				<select name="projectorTheme" value={own.projectorTheme ?? ''}>
 					<option value="">

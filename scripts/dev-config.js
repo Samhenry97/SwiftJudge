@@ -8,19 +8,18 @@ import { writeFileSync } from 'node:fs';
 import { experimental_readRawConfig } from 'wrangler';
 
 /**
- * A second copy of dev, in another worktree, beside the usual one: `DEV_COPY=2 pnpm dev --port
- * 5175`. It shifts every port and renames the Durable Object Worker and the judge container, so
- * the copies never talk to each other's Workers or remove each other's judge.
+ * `DEV_COPY=2 pnpm dev --port 5175` runs a second copy beside the usual one, from another
+ * worktree. It gets its own Durable Object Worker name (the dev server binds to that by name),
+ * ports, judge container and config files, so the two never cross.
  */
-const COPY = Math.max(1, Number(process.env.DEV_COPY ?? 1) || 1);
-const SHIFT = (COPY - 1) * 10;
-const named = (name) => (COPY > 1 ? `${name}-${COPY}` : name);
-
-export const DO_WORKER = named('swiftjudge-durable-dev');
-export const DO_PORT = 8788 + SHIFT;
-export const AGENT_PORT = 18080 + SHIFT;
-export const INSPECTOR_PORT = 9239 + SHIFT;
-export const JUDGE_CONTAINER = named('sj-judge-dev');
+const COPY = Number(process.env.DEV_COPY || 0);
+const suffix = COPY ? `-${COPY}` : '';
+export const DO_WORKER = `swiftjudge-durable-dev${suffix}`;
+export const DO_PORT = 8788 + COPY;
+export const DO_INSPECTOR_PORT = 9239 + COPY;
+export const AGENT_PORT = 18080 + COPY;
+export const JUDGE_IMAGE = 'swiftjudge-judge:dev';
+export const JUDGE_CONTAINER = `sj-judge-dev${suffix}`;
 
 /**
  * Local Docker costs nothing, but one judge at a time is plenty on a laptop. Both Workers get it,
@@ -57,7 +56,7 @@ export function viteConfig() {
 		exports: undefined,
 		containers: undefined
 	};
-	const path = '.wrangler.vite.json';
+	const path = `.wrangler.vite${suffix}.json`;
 	writeFileSync(path, JSON.stringify(out, null, '\t') + '\n');
 	return path;
 }
@@ -79,7 +78,7 @@ export function durableConfig() {
 			MAX_JUDGES: DEV_MAX_JUDGES
 		}
 	};
-	const path = '.wrangler.durable.json';
+	const path = `.wrangler.durable${suffix}.json`;
 	writeFileSync(path, JSON.stringify(out, null, '\t') + '\n');
 	return path;
 }

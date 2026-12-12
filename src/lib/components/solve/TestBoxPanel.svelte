@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * Test box queries (PLAN.md section 7.2): send the hidden program an input and see what it
-	 * prints. Every query is kept, and the newest show here. The page provides `?/query`.
+	 * prints. It sits in the statement column, after the samples, and lists your newest queries.
+	 * The page provides `?/query`.
 	 */
 	import { enhance } from '$app/forms';
 	import { formatTime } from '#lib/format.ts';
@@ -11,19 +12,37 @@
 		createdAt: number;
 		verdict: string;
 		timeMs: number;
-		input: string;
+		input: string | null;
 		inputCut: boolean;
-		output: string;
+		output: string | null;
 		outputCut: boolean;
 	};
-	type Props = {
+	export type TestBoxLimits = {
 		cap: number | null;
 		left: number | null;
+		rate: { count: number; seconds: number };
+		inputKb: number;
+		kept: number;
+		penaltyMinutes?: number;
+	};
+	type Props = TestBoxLimits & {
 		queries: Query[];
 		form: Record<string, unknown> | null | undefined;
 		canQuery: boolean;
 	};
-	let { cap, left, queries, form, canQuery }: Props = $props();
+	let { cap, left, rate, inputKb, kept, penaltyMinutes, queries, form, canQuery }: Props = $props();
+
+	const per = (seconds: number) =>
+		seconds === 60 ? 'a minute' : seconds === 3600 ? 'an hour' : `every ${seconds} seconds`;
+	const limits = $derived(
+		[
+			`Up to ${inputKb} KB of input`,
+			`${rate.count} ${rate.count === 1 ? 'query' : 'queries'} ${per(rate.seconds)}`,
+			cap !== null ? `${left} of ${cap} left` : null,
+			penaltyMinutes ? `${penaltyMinutes} penalty minutes per query if you solve it` : null,
+			`only your last ${kept} are kept`
+		].filter((x) => x !== null)
+	);
 
 	let query = $state('');
 	let busy = $state(false);
@@ -45,7 +64,6 @@
 	<p class="dim">
 		Send the hidden program an input to see what it prints. When you've worked out what it does,
 		solve the problem with a normal submission.
-		{#if cap !== null}You have {left} of {cap} queries left.{/if}
 	</p>
 	{#if canQuery}
 		<form
@@ -69,6 +87,7 @@
 			{#if error}<p class="error" role="alert">{error}</p>{/if}
 		</form>
 	{/if}
+	<p class="dim limits">{limits.join(' · ')}</p>
 
 	{#if queries.length}
 		<h3>Your queries</h3>
@@ -79,7 +98,7 @@
 					<div class="io">
 						<span class="label">You sent</span>
 						<span class="label">It printed</span>
-						<pre>{q.input}{#if q.inputCut}<span class="dim">…</span>{/if}</pre>
+						<pre>{q.input ?? ''}{#if q.inputCut}<span class="dim">…</span>{/if}</pre>
 						<pre>{q.output || '(nothing)'}{#if q.outputCut}<span class="dim">…</span>{/if}</pre>
 					</div>
 					{#if PROBLEM[q.verdict]}<p class="dim">{PROBLEM[q.verdict]}</p>{/if}
@@ -110,6 +129,10 @@
 		font-size: 0.75rem;
 		font-weight: 600;
 		color: var(--text-dim);
+	}
+	.limits {
+		font-size: 0.85rem;
+		margin-top: 0.5rem;
 	}
 	.when {
 		font-size: 0.8rem;

@@ -6,15 +6,16 @@
 	/**
 	 * Picking a language and giving source code, by pasting or by choosing a file. Posts the fields
 	 * `language` and `source`. Choosing a file fills the code box and picks the language from the
-	 * file's extension. Used by the problem's Test tab, and meant for the team submit page too.
+	 * file's extension. Used by the problem's Test tab.
 	 */
 	import type { Snippet } from 'svelte';
+	import { formatSize } from '#lib/format.ts';
 
 	let {
 		languages,
 		language = $bindable(''),
 		source = $bindable(''),
-		maxKb = 64,
+		maxKb = 8192,
 		children
 	}: {
 		languages: SubmitLanguage[];
@@ -34,7 +35,7 @@
 		fileError = '';
 		if (!file) return;
 		if (file.size > maxKb * 1024) {
-			fileError = `That file is over ${maxKb} KB.`;
+			fileError = `That file is over ${formatSize(maxKb * 1024)}.`;
 			return;
 		}
 		source = await file.text();
@@ -70,7 +71,7 @@
 			bind:value={source}
 			required></textarea>
 		<small class:over={bytes > maxKb * 1024}>
-			{(bytes / 1024).toFixed(1)} of {maxKb} KB
+			{formatSize(bytes)} of {formatSize(maxKb * 1024)}
 		</small>
 	</label>
 	{@render children?.()}
