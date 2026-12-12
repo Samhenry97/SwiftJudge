@@ -2,7 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { invalidate } from '$app/navigation';
 	import { untrack } from 'svelte';
-	import SubmitForm from '#lib/components/SubmitForm.svelte';
+	import CodeBox from '#lib/components/CodeBox.svelte';
 	import TestResults from '#lib/components/TestResults.svelte';
 	import VerdictTag from '#lib/components/VerdictTag.svelte';
 	import { formatSize, formatTime } from '#lib/format.ts';
@@ -14,7 +14,7 @@
 
 	const base = $derived(`/problems/${data.problem.slug}/test`);
 	let version = $state(untrack(() => data.problem.currentVersion));
-	let language = $state('');
+	let language = $state(untrack(() => data.languages[0]?.id ?? ''));
 	let source = $state('');
 	let busy = $state(false);
 	// After a failed run or save, put the code back in the box.
@@ -26,6 +26,27 @@
 				language = String(f.languageId ?? '');
 			});
 		}
+	});
+
+	// Put an opened solution in the code box. Polling reloads the page data while runs go, so this
+	// only fills the box when a different solution opens.
+	let shown = '';
+	$effect.pre(() => {
+		const o = data.opened;
+		if (!o || o.id === shown) return;
+		shown = o.id;
+		if (o.source === null) return;
+		const text = o.source;
+		untrack(() => {
+			source = text;
+			language = o.languageId;
+		});
+	});
+	/** Runs of an opened solution keep its name, marked once the code changes. */
+	const label = $derived.by(() => {
+		const o = data.opened;
+		if (!o || o.source === null) return '';
+		return source === o.source ? o.name : `${o.name}, edited`;
 	});
 
 	const active = $derived((data.runs ?? []).some((r) => r.state !== 'done'));
@@ -82,42 +103,54 @@
 	</p>
 </div>
 
-<section class="card">
+<section class="card" id="code">
 	<h2>Run code</h2>
+	{#if data.opened}
+		<p class="dim">
+			{#if data.opened.source === null}
+				<span class="mono">{data.opened.name}</span> is {formatSize(data.opened.sourceSize)}, too
+				big to open here.
+			{:else}
+				Opened <span class="mono">{data.opened.name}</span>.
+			{/if}
+		</p>
+	{/if}
 	{#if form && 'runError' in form}<p class="error" role="alert">{form.runError}</p>{/if}
 	{#if form && 'saveError' in form}<p class="error" role="alert">{form.saveError}</p>{/if}
 	<form method="POST" action="?/run" use:enhance={submitting}>
 		<input type="hidden" name="version" value={version} />
-		<SubmitForm languages={data.languages} maxKb={data.maxKb} bind:language bind:source>
-			<div class="actions">
-				<button class="btn primary" disabled={busy || data.runs === null}>Run on every test</button>
-				<details class="save">
-					<summary>Save as a solution</summary>
-					<div class="save-fields">
-						<label class="field">
-							<span>File name</span>
-							<input
-								name="name"
-								placeholder="solution.py"
-								maxlength="100"
-								value={form && 'name' in form ? form.name : ''}
-							/>
-						</label>
-						<label class="field">
-							<span>Should get</span>
-							<select name="expected">
-								{#each EXPECTED_VERDICTS as v (v)}
-									<option value={v} selected={form && 'expected' in form && form.expected === v}>
-										{VERDICT_NAMES[v]}
-									</option>
-								{/each}
-							</select>
-						</label>
-						<button class="btn" formaction="?/saveSolution" disabled={busy}>Save</button>
-					</div>
-				</details>
-			</div>
-		</SubmitForm>
+		{#if label}<input type="hidden" name="label" value={label} />{/if}
+		<div class="editor">
+			<CodeBox languages={data.languages} maxBytes={data.maxKb * 1024} bind:language bind:source />
+		</div>
+		<div class="actions">
+			<button class="btn primary" disabled={busy || data.runs === null}>Run on every test</button>
+			<details class="save">
+				<summary>Save as a solution</summary>
+				<div class="save-fields">
+					<label class="field">
+						<span>File name</span>
+						<input
+							name="name"
+							placeholder="solution.py"
+							maxlength="100"
+							value={form && 'name' in form ? form.name : ''}
+						/>
+					</label>
+					<label class="field">
+						<span>Should get</span>
+						<select name="expected">
+							{#each EXPECTED_VERDICTS as v (v)}
+								<option value={v} selected={form && 'expected' in form && form.expected === v}>
+									{VERDICT_NAMES[v]}
+								</option>
+							{/each}
+						</select>
+					</label>
+					<button class="btn" formaction="?/saveSolution" disabled={busy}>Save</button>
+				</div>
+			</details>
+		</div>
 	</form>
 </section>
 
@@ -142,7 +175,14 @@
 					{#each data.solutions as s (s.id)}
 						{@const r = latest.get(s.id)}
 						<tr>
-							<td class="mono">{s.name}</td>
+							<td class="mono">
+								<a
+									href="?solution={s.id}#code"
+									aria-current={data.opened?.id === s.id || undefined}
+								>
+									{s.name}
+								</a>
+							</td>
 							<td>{s.language}</td>
 							<td><VerdictTag verdict={s.expected} /></td>
 							<td>
@@ -302,11 +342,15 @@
 		gap: 1rem;
 		flex-wrap: wrap;
 	}
+	.editor {
+		--editor-height: clamp(18rem, 50dvh, 40rem);
+	}
 	.actions {
 		display: flex;
 		gap: 1rem;
 		align-items: start;
 		flex-wrap: wrap;
+		margin-top: 0.75rem;
 	}
 	.save summary {
 		cursor: pointer;

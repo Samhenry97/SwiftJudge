@@ -9,6 +9,7 @@
 	import { enhance } from '$app/forms';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { untrack } from 'svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -19,11 +20,27 @@
 	const tagOptions = $derived(data.tags.map((t) => ({ value: t.slug, label: t.name })));
 
 	let form: HTMLFormElement;
+	let searchBox: HTMLInputElement;
+
+	// The box keeps its own text, so a search that lands mid-typing can't overwrite what came after.
+	let q = $state(untrack(() => data.filters.q));
+	$effect(() => {
+		const next = data.filters.q;
+		if (document.activeElement !== searchBox) q = next;
+	});
+
+	/** Searches once typing stops for a moment. Enter searches straight away. */
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	function typed() {
+		clearTimeout(timer);
+		timer = setTimeout(apply, 300);
+	}
 
 	rememberFilters(['q']);
 
 	/** Filters apply as soon as they change, through the URL, so a filtered list can be shared. */
 	function apply() {
+		clearTimeout(timer);
 		const params = new URLSearchParams();
 		for (const [k, v] of new FormData(form)) if (typeof v === 'string' && v) params.set(k, v);
 		// The switch is on when solved problems show, but the URL only marks the unusual case.
@@ -92,16 +109,15 @@
 		bind:this={form}
 		onsubmit={(e) => (e.preventDefault(), apply())}
 	>
-		<div class="search">
-			<input
-				name="q"
-				type="search"
-				value={data.filters.q}
-				placeholder="Search titles and statements"
-				aria-label="Search titles and statements"
-			/>
-			<button class="btn">Search</button>
-		</div>
+		<input
+			name="q"
+			type="search"
+			bind:this={searchBox}
+			bind:value={q}
+			oninput={typed}
+			placeholder="Search titles and statements"
+			aria-label="Search titles and statements"
+		/>
 		<div class="opts">
 			{#if data.showTags && data.tags.length}
 				<Picker
@@ -212,7 +228,7 @@
 			class="sort"
 			class:on={data.filters.sort === col}
 			href={sortHref(col)}
-			data-sveltekit-noscroll
+			data-sveltekit-reset="false"
 		>
 			{label}<span class="arrow" aria-hidden="true">
 				{data.filters.sort === col ? (ascending(col) ? '↑' : '↓') : '↕'}
@@ -262,10 +278,6 @@
 		flex-direction: column;
 		gap: 0.5rem;
 		margin: 1rem 0;
-	}
-	.search {
-		display: flex;
-		gap: 0.5rem;
 	}
 	.opts {
 		display: flex;

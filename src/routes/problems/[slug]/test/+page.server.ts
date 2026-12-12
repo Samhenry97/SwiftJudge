@@ -46,7 +46,28 @@ export const load: PageServerLoad = async (event) => {
 	const settings = resolveSettings(SYSTEM_DEFAULTS, null, current.settings);
 	const languages = langs
 		.filter((l) => languageAvailable(l, settings))
-		.map((l) => ({ id: l.id, name: l.name, extensions: l.extensions }));
+		.map((l) => ({
+			id: l.id,
+			name: l.name,
+			extensions: l.extensions,
+			editorMode: l.editorMode,
+			version: l.version,
+			notes: l.notes
+		}));
+
+	// A kept solution opened in the code box. Too big a file only gets its name and size.
+	const openId = event.url.searchParams.get('solution');
+	const sol = openId ? solutions.find((s) => s.id === openId) : undefined;
+	const text = sol ? await getBlobPreview(sol.sourceHash) : null;
+	const opened = sol
+		? {
+				id: sol.id,
+				name: sol.name,
+				languageId: sol.languageId,
+				sourceSize: sol.sourceSize,
+				source: text && !text.cut ? text.text : null
+			}
+		: null;
 
 	const runId = event.url.searchParams.get('run');
 	const run = runId && runs ? await room().testRun(PRACTICE_ROOM, problem.id, runId) : null;
@@ -120,7 +141,8 @@ export const load: PageServerLoad = async (event) => {
 			sourceSize: s.sourceSize
 		})),
 		runs,
-		detail
+		detail,
+		opened
 	};
 };
 
