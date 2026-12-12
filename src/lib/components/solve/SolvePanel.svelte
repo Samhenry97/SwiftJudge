@@ -5,7 +5,7 @@
 	 * run on folds away below. The page provides `?/submit` and `?/run` actions.
 	 */
 	import { enhance } from '$app/forms';
-	import { onMount, type ComponentProps, type Snippet } from 'svelte';
+	import { onMount, untrack, type ComponentProps, type Snippet } from 'svelte';
 	import { formatSize } from '#lib/format.ts';
 	import CodeEditor from '../CodeEditor.svelte';
 	import RunResults from './RunResults.svelte';
@@ -64,12 +64,28 @@
 	let unsaved = $state(false);
 	const codeKey = (id: string) => `sj:code:${storageKey}:${id}`;
 
+	/**
+	 * The storageKey the editor holds code for. Moving to another problem reuses this component,
+	 * so a new key loads that problem's draft, and nothing saves until it has.
+	 */
+	let loaded = '';
+	$effect(() => {
+		const key = storageKey;
+		if (key === loaded) return;
+		untrack(() => {
+			const saved = localStorage.getItem('sj:lang');
+			language = languages.some((l) => l.id === saved) ? saved! : (languages[0]?.id ?? '');
+			source = localStorage.getItem(codeKey(language)) ?? '';
+			// Start with the first sample in the box, so Run works right away.
+			input = samples.find((s) => s.input !== null)?.input ?? '';
+			custom = '';
+			uploadError = '';
+			unsaved = false;
+		});
+		loaded = key;
+	});
+
 	onMount(() => {
-		const saved = localStorage.getItem('sj:lang');
-		language = languages.some((l) => l.id === saved) ? saved! : (languages[0]?.id ?? '');
-		source = localStorage.getItem(codeKey(language)) ?? '';
-		// Start with the first sample in the box, so Run works right away.
-		if (!input) input = samples.find((s) => s.input !== null)?.input ?? '';
 		inputOpen = localStorage.getItem('sj:input-open') !== '0';
 	});
 
@@ -104,7 +120,7 @@
 
 	// Save as you type, so a reload or a switch of language doesn't lose work.
 	$effect(() => {
-		if (!language) return;
+		if (!language || loaded !== storageKey) return;
 		const key = codeKey(language);
 		const text = source;
 		const t = setTimeout(() => (unsaved = !keep(key, text)), 400);
@@ -115,7 +131,7 @@
 		if (source) keep(codeKey(language), source);
 		language = next;
 		localStorage.setItem('sj:lang', next);
-		source = localStorage.getItem(codeKey(next)) ?? source;
+		source = localStorage.getItem(codeKey(next)) ?? '';
 	}
 
 	async function upload(e: Event) {

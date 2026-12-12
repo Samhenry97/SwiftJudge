@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { scale } from 'svelte/transition';
+	import { backOut } from 'svelte/easing';
 	import { letterColor } from '#lib/letters.ts';
 
 	let {
@@ -7,10 +9,30 @@
 		size = 'md',
 		solved = false
 	}: { letter: string; index: number; size?: 'sm' | 'md' | 'lg'; solved?: boolean } = $props();
+
+	// A solve that lands while you watch gets a pop. One already there when the page loads doesn't.
+	let was: boolean | null = null;
+	let pop = $state(false);
+	$effect(() => {
+		if (was === false && solved) pop = true;
+		was = solved;
+	});
 </script>
 
-<span class="letter {size}" class:solved style:--c={letterColor(index)}>
-	{letter}{#if solved}<span class="tick" aria-hidden="true">
+<span
+	class="letter {size}"
+	class:solved
+	class:pop
+	style:--c={letterColor(index)}
+	onanimationend={(e) => {
+		if (e.target === e.currentTarget) pop = false;
+	}}
+>
+	{letter}{#if solved}<span
+			class="tick"
+			aria-hidden="true"
+			in:scale={{ start: 0, duration: 420, delay: 120, easing: backOut }}
+		>
 			<svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.6l4.5-5" /></svg>
 		</span>{/if}
 </span>
@@ -33,6 +55,40 @@
 	}
 	.solved {
 		position: relative;
+	}
+	/* The chip jumps, and a green ring spreads from it and fades. */
+	.pop {
+		animation: pop 650ms cubic-bezier(0.34, 1.56, 0.64, 1);
+	}
+	.pop::after {
+		content: '';
+		position: absolute;
+		inset: -2px;
+		border-radius: inherit;
+		pointer-events: none;
+		animation: ring 650ms ease-out forwards;
+	}
+	@keyframes pop {
+		0% {
+			transform: scale(1);
+		}
+		35% {
+			transform: scale(1.22) rotate(-4deg);
+		}
+		65% {
+			transform: scale(0.96);
+		}
+		100% {
+			transform: scale(1);
+		}
+	}
+	@keyframes ring {
+		from {
+			box-shadow: 0 0 0 0 color-mix(in srgb, var(--verdict-accepted) 70%, transparent);
+		}
+		to {
+			box-shadow: 0 0 0 0.9rem transparent;
+		}
 	}
 	.tick {
 		position: absolute;
