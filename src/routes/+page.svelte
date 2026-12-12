@@ -254,14 +254,15 @@
 	}
 
 	/*
-	 * The brand tile: the favicon's dark teal and green. Dark mode drops it a shade so it stands
-	 * off the page.
+	 * The brand tile: pale green with a dark green swift in light mode, the favicon's dark teal and
+	 * green in dark mode.
 	 */
 	.tile,
 	.banner {
-		--tile: light-dark(var(--teal-900), var(--teal-950));
+		--tile: light-dark(#e3eedb, var(--teal-950));
+		--tile-art: light-dark(var(--accent), var(--accent-fill));
 		background: var(--tile);
-		color: var(--cream);
+		color: var(--text);
 		border: var(--outline);
 		border-radius: calc(var(--radius) * 2);
 		box-shadow: 4px 4px 0 var(--ink);
@@ -299,10 +300,7 @@
 		position: relative;
 		padding: 1.5rem 2rem 2.5rem 1rem;
 	}
-	/* In light mode the hero tile goes pale green with a dark green swift. */
 	.tile {
-		--tile: light-dark(#e3eedb, var(--teal-950));
-		color: var(--text);
 		position: relative;
 		aspect-ratio: 1;
 		max-width: 26rem;
@@ -319,7 +317,7 @@
 	}
 	.bird {
 		width: 42%;
-		color: light-dark(var(--accent), var(--accent-fill));
+		color: var(--tile-art);
 		animation: glide 5s ease-in-out infinite;
 		filter: drop-shadow(0 10px 24px light-dark(rgb(16 38 44 / 0.2), rgb(0 0 0 / 0.35)));
 	}
@@ -338,7 +336,7 @@
 		right: 72%;
 		height: 5px;
 		border-radius: 4px;
-		background: linear-gradient(90deg, transparent, light-dark(var(--accent), var(--accent-fill)));
+		background: linear-gradient(90deg, transparent, var(--tile-art));
 		animation: streak 2.4s linear infinite;
 	}
 	.t1 {
@@ -513,7 +511,7 @@
 	}
 	.hello {
 		margin: 0;
-		color: var(--cream-dim);
+		color: var(--text-dim);
 		font-weight: 600;
 	}
 	.banner h1 {
@@ -533,7 +531,7 @@
 		font-size: 0.8rem;
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
-		color: var(--cream-dim);
+		color: var(--text-dim);
 		font-weight: 600;
 	}
 	.stats dd {
@@ -547,10 +545,10 @@
 		font-size: 2.2rem;
 		font-weight: 800;
 		line-height: 1.1;
-		color: var(--accent-fill);
+		color: var(--tile-art);
 	}
 	.of {
-		color: var(--cream-dim);
+		color: var(--text-dim);
 	}
 	.bar {
 		display: block;
@@ -558,13 +556,13 @@
 		height: 5px;
 		border-radius: 5px;
 		margin-top: 0.3rem;
-		background: rgb(255 255 255 / 0.12);
+		background: light-dark(rgb(16 38 44 / 0.12), rgb(255 255 255 / 0.12));
 		overflow: hidden;
 	}
 	.bar span {
 		display: block;
 		height: 100%;
-		background: var(--accent-fill);
+		background: var(--tile-art);
 	}
 	/* The swift sits at the banner's right end. */
 	.swift {
@@ -572,7 +570,7 @@
 		right: 2rem;
 		top: 50%;
 		translate: 0 -50%;
-		color: var(--accent-fill);
+		color: var(--tile-art);
 		opacity: 0.95;
 		pointer-events: none;
 	}
